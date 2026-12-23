@@ -98,6 +98,12 @@ The Teensy example prints a status line to serial once per second: position, the
 
 Upstream's own build and tests use CMake (`cmake -Bbuild -Ssrc`, and `tests/CMakeLists.txt` with CTest). CMake is not installed on the author's computer.
 
+## Use as a PlatformIO library
+
+`library.json` makes the repository a PlatformIO library: it compiles libxm and the files in `fastmix/`, and runs `fastmix/tools/pio_library.py`. That script defines every `XM_*` option that the project's `build_flags` do not define (its defaults are equal to those in `fastmix/tools/build.sh`, so that an image from `pack.sh` with default settings matches), and generates `xm.h` into the project's build folder. A project overrides an option with a normal `-DXM_...` in `build_flags`. When an option is added or a default changes, change it in `pio_library.py`, `build.sh` and the two examples' `platformio.ini` together.
+
+The Craft Micro SDK uses the library this way: `craftmicro-sdk/extras/adapters/libxm_music.h` wraps `xm_flash` and `xm_fastmix` in an audio source class. The test project is `sdk-testing/017-audio-xm`. This repository must not depend on the SDK.
+
 ## Code style
 
 Follow upstream's style in C files: tabs for indentation, opening brace on the same line, `*` attached to the type, no space between a keyword and its parenthesis (`if(x)`).
