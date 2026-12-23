@@ -32,7 +32,7 @@ Priorities, in order: processor time, then RAM, then flash.
 - It requires `XM_RAMPING=0`, because it does its own ramping, and `XM_SAMPLE_TYPE` of `int8_t` or `int16_t`.
 - It detects a new note by comparing each channel's sample and position with what it left there after the previous tick. Upstream changes the position only when a note starts.
 - With ramping off, its output must match upstream's mixer to within rounding. `fastmix/test/` checks this.
-- Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` and `xm_reset_context()`, and audio output for boards other than Teensy 3.5/3.6.
+- Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` and `xm_reset_context()`, and audio hardware output for boards other than Teensy 3.5/3.6.
 
 ## Playing from flash
 
@@ -78,7 +78,19 @@ SAMPLE_TYPE=int8_t sh ../../tools/pack.sh path/to/file.xm module_flash.h module_
 pio run -e teensy36_flash -t upload
 ```
 
-The example prints a status line to serial once per second: position, the share of processor time spent generating audio, and the number of buffer underruns.
+Build the ESP32-S3 example, which sends its audio over USB, and listen to it on a Mac:
+
+```bash
+cd fastmix/examples/esp32s3_usb_stream
+SAMPLE_TYPE=int8_t sh ../../tools/pack.sh path/to/file.xm module_flash.h module_flash
+pio run -t upload
+cc -O2 ../../tools/usb_listen_macos.c -framework AudioToolbox -o /tmp/usb_listen
+/tmp/usb_listen /dev/cu.usbmodem11101        # prints load, RAM and buffer state once per second
+```
+
+The ESP32-S3 has no analogue output pins and no Bluetooth Classic, so it cannot send audio to ordinary Bluetooth speakers (A2DP). Real audio output on it needs an I2S board or a PDM pin.
+
+The Teensy example prints a status line to serial once per second: position, the share of processor time spent generating audio, and the number of buffer underruns.
 
 Upstream's own build and tests use CMake (`cmake -Bbuild -Ssrc`, and `tests/CMakeLists.txt` with CTest). CMake is not installed on the author's computer.
 

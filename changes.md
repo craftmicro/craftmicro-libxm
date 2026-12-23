@@ -6,6 +6,13 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Added `fastmix/examples/esp32s3_usb_stream/`: plays a module from flash on
+  an ESP32-S3 and sends the audio over the USB cable, and
+  `fastmix/tools/usb_listen_macos.c`, which plays that stream on a Mac. The
+  ESP32-S3 has no analogue output and no Bluetooth Classic, so this is the way
+  to hear it without extra hardware. A 16-channel module
+  (949,169 bytes of RAM with upstream's loader) plays with 36,384 bytes.
+- Moved `gen_xm_h.py` to `fastmix/tools/`, because both examples use it.
 - Added `fastmix/xm_flash.c`: plays a module from flash. A tool on the
   computer (`fastmix/tools/pack.sh`) converts a module to a flash image; the
   player keeps only the playback state in RAM. A 12-channel module that needs
