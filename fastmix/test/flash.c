@@ -11,6 +11,7 @@
 #include <xm.h>
 #include <xm_fastmix.h>
 #include <xm_flash.h>
+#include <half_rate.h>
 
 #define RATE 48000
 #define BLOCK 441
@@ -35,6 +36,12 @@ int main(int argc, char** argv) {
 	char* pool = malloc(ram);
 	xm_context_t* ctx = xm_create_context(pool, p, data, (uint32_t)length);
 	uint32_t image_size = 0;
+	/* Optional 4th argument: convert samples to half rate first, in both
+	   modes (off, adaptive or full). */
+	if(argc > 4 && strcmp(argv[4], "off")) {
+		xm_half_rate(ctx, !strcmp(argv[4], "full") ? XM_HALF_RATE_FULL
+		             : XM_HALF_RATE_ADAPTIVE, -30, NULL);
+	}
 
 	if(flash) {
 		uint32_t size = xm_flash_image_size(ctx);

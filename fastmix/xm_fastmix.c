@@ -40,6 +40,16 @@ static_assert(_Generic((xm_sample_point_t){},
 #define BITS XM_MICROSTEP_BITS
 #define FRAC_MASK ((1u << BITS) - 1u)
 
+/* A sample whose data is stored at half rate (see xm_fastmix.h). Positions,
+   lengths and steps keep their meaning in frames of the original sample, so
+   all the position and loop logic below is the same for both kinds. Only the
+   place where a value is read differs: the frame at position pos is
+   d[pos >> (BITS + 1)], and the stored data has one extra frame at the end,
+   so that d[a + 1] can be read for every position inside the sample. */
+#define IS_HALF(smp) ((smp)->index >> 31)
+#define DATA(ctx, smp) \
+	((ctx)->samples_data + ((smp)->index & ~XM_FASTMIX_HALF_RATE))
+
 /* Extra fractional bits of a volume while it is ramping */
 #define VOL_FRAC 8
 
@@ -112,7 +122,25 @@ static bool normalise(const xm_sample_t* smp, uint32_t* pos) {
    that the fast loops cannot do. pos must be normalised. */
 static int32_t fetch(const xm_context_t* ctx, const xm_sample_t* smp,
                      uint32_t pos) {
-	const xm_sample_point_t* d = ctx->samples_data + smp->index;
+	const xm_sample_point_t* d = DATA(ctx, smp);
+	if(IS_HALF(smp)) {
+		if(pos >= smp->length << BITS) {
+			/* Ping-pong loop playing backwards: the same value as
+			   playing forwards at the mirrored position. */
+			const uint32_t back = (smp->length * 2 - 1 - (pos >> BITS))
+				<< BITS;
+			pos = back > (pos & FRAC_MASK)
+				? back - (pos & FRAC_MASK) : 0;
+		}
+		const uint32_t i = pos >> (BITS + 1);
+		const int32_t u = S16(d[i]);
+		#if XM_LINEAR_INTERPOLATION
+		return u + (((S16(d[i + 1]) - u)
+		             * (int32_t)((pos >> 1) & FRAC_MASK)) >> BITS);
+		#else
+		return u;
+		#endif
+	}
 	uint32_t a = pos >> BITS;
 	uint32_t b;
 	if(smp->loop_length == 0) {
@@ -161,13 +189,16 @@ static void advance(voice_t* v, uint32_t n) {
 static bool mix_voice(const xm_context_t* ctx, voice_t* v,
                       int32_t* restrict acc, uint32_t n) {
 	const xm_sample_t* smp = v->smp;
-	const xm_sample_point_t* restrict d = ctx->samples_data + smp->index;
+	const xm_sample_point_t* restrict d = DATA(ctx, smp);
 	uint32_t pos = v->pos;
 	const uint32_t step = v->step;
+	const uint32_t half = IS_HALF(smp);
+	const uint32_t shift = BITS + half;
 
-	/* Positions below this can read d[a] and d[a+1] with no checks */
-	const uint32_t limit = smp->length > 1
-		? (smp->length - 1) << BITS : 0;
+	/* Positions below this can read d[a] and d[a+1] with no checks. A
+	   half-rate sample has an extra frame, so that is every position. */
+	const uint32_t limit = half ? smp->length << BITS
+		: (smp->length > 1 ? (smp->length - 1) << BITS : 0);
 
 	while(n) {
 		if(!normalise(smp, &pos)) {
@@ -207,11 +238,11 @@ static bool mix_voice(const xm_context_t* ctx, voice_t* v,
 			int32_t vl = v->vol[0], vr = v->vol[1];
 			const int32_t dl = v->dvol[0], dr = v->dvol[1];
 			for(uint32_t i = 0; i < run; i++) {
-				const uint32_t a = pos >> BITS;
+				const uint32_t a = pos >> shift;
 				int32_t s = S16(d[a]);
 				#if XM_LINEAR_INTERPOLATION
 				s += ((S16(d[a + 1]) - s)
-				      * (int32_t)(pos & FRAC_MASK)) >> BITS;
+				      * (int32_t)((pos >> half) & FRAC_MASK)) >> BITS;
 				#endif
 				acc[0] += (s * (vl >> VOL_FRAC)) >> 16;
 				acc[1] += (s * (vr >> VOL_FRAC)) >> 16;
@@ -232,11 +263,11 @@ static bool mix_voice(const xm_context_t* ctx, voice_t* v,
 			const int32_t vl = v->vol[0] >> VOL_FRAC;
 			const int32_t vr = v->vol[1] >> VOL_FRAC;
 			for(uint32_t i = 0; i < run; i++) {
-				const uint32_t a = pos >> BITS;
+				const uint32_t a = pos >> shift;
 				int32_t s = S16(d[a]);
 				#if XM_LINEAR_INTERPOLATION
 				s += ((S16(d[a + 1]) - s)
-				      * (int32_t)(pos & FRAC_MASK)) >> BITS;
+				      * (int32_t)((pos >> half) & FRAC_MASK)) >> BITS;
 				#endif
 				acc[0] += (s * vl) >> 16;
 				acc[1] += (s * vr) >> 16;

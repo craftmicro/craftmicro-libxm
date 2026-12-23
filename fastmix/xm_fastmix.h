@@ -20,6 +20,15 @@
 #include <stdint.h>
 #include <xm.h>
 
+/* Marks a sample whose data is stored at half rate: this bit is set in the
+   sample's index (its position in the context's sample data), which has it
+   free. fastmix/tools/pack.sh sets it when asked to. The data of such a sample
+   has (length + 1) / 2 + 1 frames, where length is the sample's length in
+   original frames; frame k holds the value at original frame 2 * k.
+   Only xm_fastmix_generate() plays such samples. libxm's own
+   xm_generate_samples() and xm_get_sample_waveform() do not understand them. */
+#define XM_FASTMIX_HALF_RATE 0x80000000u
+
 #ifdef __cplusplus
 extern "C" {
 #endif

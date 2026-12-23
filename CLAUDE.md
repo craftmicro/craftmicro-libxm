@@ -15,6 +15,7 @@ Priorities, in order: processor time, then RAM, then flash.
 - Remotes: `origin` is `craftmicro/craftmicro-libxm`, `upstream` is `Artefact2/libxm`.
 - `gh` treats a fork's parent as the default repository. Always pass `--repo craftmicro/craftmicro-libxm` to `gh pr` commands, or a pull request is opened against upstream.
 - The fork must stay mergeable with upstream. Upstream's folders are `src/`, `examples/`, `tests/` and `docs/`. Put new code in new files outside them (currently everything is in `fastmix/`). Keep any edit inside an upstream file to a few lines. The only such edit so far is in `src/play.c`: 6 lines in `xm_row()` inside `#if XM_PACKED_PATTERNS`, marked with a `craftmicro-libxm` comment. If a merge from upstream conflicts there, re-apply those lines around upstream's new code.
+- Upstream's `.gitignore` ignores every name that starts with `build`. Add such a file with `git add -f` (`fastmix/tools/build.sh` was added this way), and avoid the prefix for new files.
 - A fix that is not specific to microcontrollers belongs upstream, as a pull request to `Artefact2/libxm`. Ask the author of this fork before opening one.
 - Merge from upstream deliberately, not continuously. After a merge, run the mixer test and rebuild the example: `fastmix/xm_fastmix.c` reads upstream's internal structs (`src/xm_internal.h`), so a renamed field appears as a compile error there.
 
@@ -46,6 +47,7 @@ Pattern data is packed in the image: a row is a bit per channel (empty or not), 
 - Instruments are copied to RAM if `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS` is on, and sample descriptions if `XM_TIMING_FUNCTIONS` is on, because those functions write to them. With `XM_LOOPING_TYPE=2`, 256 bytes of RAM per entry of the pattern order table are also needed; this is usually the largest part of the remaining RAM.
 - Any new upstream code that writes to patterns, sample data, instruments or samples during playback breaks this. `fastmix/test/run_flash.sh` detects it: the image is in write-protected memory during the test.
 - `xm_print_pattern()` (debugging, `XM_VERBOSE` only) reads pattern data directly and does not work on a context made by `xm_flash_create()`.
+- Sample data can be stored at half rate to make the image smaller: `HALF_RATE=adaptive` or `HALF_RATE=full` given to `pack.sh` (`fastmix/tools/half_rate.c`, which runs on the computer only). A converted sample is low-pass filtered, every second frame is kept, and bit 31 of its `index` is set (`XM_FASTMIX_HALF_RATE`). Its length, loop and playback step keep their meaning in original frames, so libxm's code is unchanged; only `xm_fastmix.c` reads the data differently. The converted sample loses the upper half of its frequency range. `adaptive` converts only samples with little energy there (`HALF_RATE_DB`, default -30 dB) and never short waveforms. The program needs no setting, and the processor time is the same. Upstream's `xm_generate_samples()` cannot play such an image.
 - Not done yet: loading an image from a file or SD card.
 
 ## Commands
