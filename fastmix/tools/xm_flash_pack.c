@@ -5,10 +5,21 @@
 #include <stdlib.h>
 #include <xm.h>
 #include <xm_flash.h>
+#include <half_rate.h>
+#include <string.h>
 
 int main(int argc, char** argv) {
-	if(argc < 4) {
-		fprintf(stderr, "usage: %s <module> <output.h> <name>\n", argv[0]);
+	if(argc < 6) {
+		fprintf(stderr, "usage: %s <module> <output.h> <name> "
+		        "<half rate: off, adaptive or full> <threshold in dB>\n",
+		        argv[0]);
+		return 1;
+	}
+	xm_half_rate_mode_t mode = XM_HALF_RATE_OFF;
+	if(!strcmp(argv[4], "adaptive")) mode = XM_HALF_RATE_ADAPTIVE;
+	else if(!strcmp(argv[4], "full")) mode = XM_HALF_RATE_FULL;
+	else if(strcmp(argv[4], "off")) {
+		fprintf(stderr, "half rate must be off, adaptive or full\n");
 		return 1;
 	}
 	FILE* f = fopen(argv[1], "rb");
@@ -31,6 +42,8 @@ int main(int argc, char** argv) {
 	uint32_t ram_normal = xm_size_for_context(p);
 	xm_context_t* ctx = xm_create_context(malloc(ram_normal), p, data,
 	                                      (uint32_t)length);
+	xm_half_rate_stats_t st = {0};
+	if(mode != XM_HALF_RATE_OFF) xm_half_rate(ctx, mode, atof(argv[5]), &st);
 	uint32_t size = xm_flash_image_size(ctx);
 	char* image = aligned_alloc(8, (size + 7) & ~7u);
 	xm_flash_write(ctx, image);
@@ -62,5 +75,10 @@ int main(int argc, char** argv) {
 	printf("%s: image %u bytes (flash), RAM to play it about %u bytes "
 	       "(%u bytes when loaded with xm_create_context)\n",
 	       argv[2], size, xm_flash_size(image), ram_normal);
+	if(mode != XM_HALF_RATE_OFF) {
+		printf("  half rate (%s): %u of %u samples converted, sample data "
+		       "%u -> %u frames\n", argv[4], st.converted, st.samples,
+		       st.frames_before, st.frames_after);
+	}
 	return 0;
 }

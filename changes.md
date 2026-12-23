@@ -6,6 +6,16 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Added half-rate sample storage. `fastmix/tools/pack.sh` takes
+  `HALF_RATE=adaptive` or `HALF_RATE=full` and then stores instrument samples
+  at half their rate (`fastmix/tools/half_rate.c`); `xm_fastmix.c` plays them.
+  `full` converts every sample (images 47% smaller over 35 modules) and
+  removes the upper half of each sample's frequency range. `adaptive` converts
+  only the samples with little energy there (30% smaller at the default
+  threshold of -30 dB). Processor time is unchanged. The default is off.
+- Added `fastmix/tools/build.sh`, which the test scripts and `pack.sh` use.
+  It was missing from the repository since the first commit of this fork,
+  because upstream's `.gitignore` ignores every name that starts with `build`.
 - Added `library.json` and `fastmix/tools/pio_library.py`: a PlatformIO
   project can use this repository as a library through `lib_deps`. The script
   gives every libxm option a default that the project's `build_flags` can
