@@ -34,6 +34,7 @@ int main(int argc, char** argv) {
 	uint32_t ram = xm_size_for_context(p);
 	char* pool = malloc(ram);
 	xm_context_t* ctx = xm_create_context(pool, p, data, (uint32_t)length);
+	uint32_t image_size = 0;
 
 	if(flash) {
 		uint32_t size = xm_flash_image_size(ctx);
@@ -53,6 +54,7 @@ int main(int argc, char** argv) {
 		if(!xm_flash_check(image, size)) { printf("check failed"); return 1; }
 		if(xm_flash_check(image, size - 1)) { printf("short image accepted"); return 1; }
 		ram = xm_flash_size(image);
+		image_size = size;
 		ctx = xm_flash_create(malloc(ram), image);
 	}
 
@@ -69,6 +71,6 @@ int main(int argc, char** argv) {
 	/* Exercise the functions that write to instruments and samples. */
 	xm_mute_instrument(ctx, 1, true);
 	xm_reset_context(ctx);
-	printf("%016llx RAM %u bytes\n", (unsigned long long)h, ram);
+	printf("%016llx RAM %u image %u\n", (unsigned long long)h, ram, image_size);
 	return 0;
 }

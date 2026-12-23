@@ -17,7 +17,11 @@
 #endif
 #define SAMPLES_IN_RAM XM_TIMING_FUNCTIONS
 
-#define IMAGE_VERSION 1
+#if !defined(XM_PACKED_PATTERNS) || !XM_PACKED_PATTERNS
+#error "xm_flash needs XM_PACKED_PATTERNS=1 for every file of libxm: play.c then calls xm_packed_row()"
+#endif
+
+#define IMAGE_VERSION 2
 
 /* All offsets are in bytes from the start of the image. Every section starts
    on a multiple of 4 bytes. */
@@ -36,7 +40,8 @@ typedef struct {
 	uint8_t pad[3];
 	uint32_t module;
 	uint32_t patterns;
-	uint32_t slots;
+	uint32_t slots; /* packed, see "Packed patterns" */
+	uint32_t slots_size; /* bytes in the slots section */
 	uint32_t instruments;
 	uint32_t samples;
 	uint32_t samples_data;
@@ -107,8 +112,7 @@ bool xm_flash_check(const void* image, uint32_t length) {
 	                 module_copy_size(h));
 	const uint64_t ends[] = {
 		(uint64_t)h->patterns + sizeof(xm_pattern_t) * m.num_patterns,
-		(uint64_t)h->slots + sizeof(xm_pattern_slot_t)
-			* (uint64_t)m.num_rows * NUM_CHANNELS(&m),
+		(uint64_t)h->slots + h->slots_size,
 		(uint64_t)h->instruments
 			+ SIZEOF_INSTRUMENT * NUM_INSTRUMENTS(&m),
 		(uint64_t)h->samples + sizeof(xm_sample_t) * m.num_samples,
@@ -118,12 +122,145 @@ bool xm_flash_check(const void* image, uint32_t length) {
 	for(uint32_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
 		if(ends[i] > h->image_size) return false;
 	}
-	return true;
+	return h->slots_size >= 4u * m.num_patterns;
+}
+
+/* ----- Packed patterns -----
+
+   In a context made by xm_create_context(), every position of every pattern
+   takes sizeof(xm_pattern_slot_t) bytes per channel, and most positions are
+   empty. The slots section of an image is packed instead:
+
+     uint32_t offset[num_patterns]   from the start of the section to the
+                                     first row of each pattern
+     rows, one after the other. One row is:
+       (num_channels + 7) / 8 bytes: bit c is set if channel c is not empty
+       for each channel that is not empty:
+         1 byte: bit i is set if byte i of the slot is not zero
+         the bytes of the slot that are not zero
+
+   The player needs one row at a time. xm_packed_row() unpacks that row into
+   a buffer in RAM, where the context's pattern_slots pointer points. Rows are
+   normally played in order, so the next row starts where the previous one
+   ended. After a jump, the rows of the pattern are skipped from its start. */
+
+#define PACKED_MAGIC 0x584D5052u /* "XMPR" */
+
+/* In the RAM pool, directly before the row buffer. */
+typedef struct {
+	uint32_t magic;
+	xm_context_t* ctx; /* the context this belongs to */
+	const uint8_t* section; /* start of the slots section */
+	const uint8_t* next; /* start of the row after the one in the buffer */
+	uint16_t pattern; /* what the buffer holds. 0xFFFF: nothing */
+	uint16_t row;
+} packed_state_t;
+
+static_assert(sizeof(xm_pattern_slot_t) <= 8);
+
+static const uint8_t* packed_skip_row(const uint8_t* p, uint8_t num_channels) {
+	const uint8_t* mask = p;
+	p += (num_channels + 7) / 8;
+	for(uint8_t c = 0; c < num_channels; ++c) {
+		if(mask[c >> 3] & (1 << (c & 7))) {
+			p += 1 + __builtin_popcount(*p);
+		}
+	}
+	return p;
+}
+
+static const uint8_t* packed_read_row(const uint8_t* p, uint8_t num_channels,
+                                      xm_pattern_slot_t* out) {
+	__builtin_memset(out, 0, sizeof(xm_pattern_slot_t) * num_channels);
+	const uint8_t* mask = p;
+	p += (num_channels + 7) / 8;
+	for(uint8_t c = 0; c < num_channels; ++c) {
+		if(!(mask[c >> 3] & (1 << (c & 7)))) continue;
+		uint8_t fields = *p++;
+		uint8_t* slot = (uint8_t*)(out + c);
+		for(uint8_t i = 0; i < sizeof(xm_pattern_slot_t); ++i) {
+			if(fields & (1 << i)) slot[i] = *p++;
+		}
+	}
+	return p;
+}
+
+/* Called by xm_row() in play.c for every row. Returns the slots of the
+   current row of the given pattern. */
+xm_pattern_slot_t* xm_packed_row(xm_context_t* ctx, const xm_pattern_t* pat) {
+	/* Was this context made by xm_flash_create()? Then a packed_state_t that
+	   names this context is directly before the row buffer. In any other
+	   context the bytes before the slots are sample data or other parts
+	   of the module, which cannot hold this context's address there. */
+	packed_state_t st;
+	char* at = (char*)ctx->pattern_slots - sizeof(packed_state_t);
+	__builtin_memcpy(&st, at, sizeof(st));
+	if(st.magic != PACKED_MAGIC || st.ctx != ctx) {
+		return ctx->pattern_slots + NUM_CHANNELS(&ctx->module)
+			* (pat->rows_index + ctx->current_row);
+	}
+
+	uint16_t pattern = (uint16_t)(pat - ctx->patterns);
+	uint16_t row = ctx->current_row;
+	if(pattern == st.pattern && row == st.row) return ctx->pattern_slots;
+
+	uint8_t n = NUM_CHANNELS(&ctx->module);
+	const uint8_t* p = st.next;
+	if(pattern != st.pattern || row != st.row + 1) {
+		/* Not the row after the previous one: find it from the start
+		   of the pattern. */
+		uint32_t offset;
+		__builtin_memcpy(&offset, st.section + 4u * pattern, 4);
+		p = st.section + offset;
+		for(uint16_t i = 0; i < row; ++i) p = packed_skip_row(p, n);
+	}
+	st.next = packed_read_row(p, n, ctx->pattern_slots);
+	st.pattern = pattern;
+	st.row = row;
+	__builtin_memcpy(at, &st, sizeof(st));
+	return ctx->pattern_slots;
+}
+
+/* Writes the packed slots section of ctx to out, or only measures it if out
+   is NULL. Returns its size in bytes. */
+static uint32_t packed_write(const xm_context_t* ctx, uint8_t* out) {
+	const xm_module_t* m = &ctx->module;
+	uint8_t n = NUM_CHANNELS(m);
+	uint32_t at = 4u * m->num_patterns;
+	for(uint16_t i = 0; i < m->num_patterns; ++i) {
+		const xm_pattern_t* pat = ctx->patterns + i;
+		if(out) __builtin_memcpy(out + 4u * i, &at, 4);
+		const uint8_t* slot = (const uint8_t*)
+			(ctx->pattern_slots + (uint32_t)pat->rows_index * n);
+		for(uint16_t r = 0; r < pat->num_rows; ++r) {
+			uint32_t mask_at = at;
+			at += (n + 7u) / 8;
+			if(out) __builtin_memset(out + mask_at, 0, (n + 7u) / 8);
+			for(uint8_t c = 0; c < n;
+			    ++c, slot += sizeof(xm_pattern_slot_t)) {
+				uint8_t fields = 0;
+				uint32_t fields_at = at;
+				for(uint8_t b = 0; b < sizeof(xm_pattern_slot_t); ++b) {
+					if(!slot[b]) continue;
+					if(!fields) ++at;
+					fields |= (uint8_t)(1 << b);
+					if(out) out[at] = slot[b];
+					++at;
+				}
+				if(fields && out) {
+					out[fields_at] = fields;
+					out[mask_at + (c >> 3)] |= (uint8_t)(1 << (c & 7));
+				}
+			}
+		}
+	}
+	return at;
 }
 
 /* Offsets of each part inside the RAM pool. */
 typedef struct {
-	uint32_t channels, instruments, samples, row_loop_count, total;
+	uint32_t channels, instruments, samples, row_loop_count, packed_state,
+	         total;
 } ram_layout_t;
 
 static ram_layout_t ram_layout(const xm_module_t* m) {
@@ -143,6 +280,9 @@ static ram_layout_t ram_layout(const xm_module_t* m) {
 	#if XM_LOOPING_TYPE == 2
 	n = align(n + MAX_ROWS_PER_PATTERN * m->length, 8);
 	#endif
+	l.packed_state = n;
+	n = align(n + sizeof(packed_state_t)
+	          + sizeof(xm_pattern_slot_t) * NUM_CHANNELS(m), 8);
 	l.total = n;
 	return l;
 }
@@ -174,7 +314,15 @@ xm_context_t* xm_flash_create(char* pool, const void* image) {
 	ctx->module = m;
 	ctx->channels = (xm_channel_context_t*)(pool + l.channels);
 	ctx->patterns = (xm_pattern_t*)(base + h->patterns);
-	ctx->pattern_slots = (xm_pattern_slot_t*)(base + h->slots);
+	/* pattern_slots points at a buffer for one unpacked row. */
+	packed_state_t st = {
+		.magic = PACKED_MAGIC, .ctx = ctx,
+		.section = (const uint8_t*)image + h->slots,
+		.pattern = 0xFFFF,
+	};
+	__builtin_memcpy(pool + l.packed_state, &st, sizeof(st));
+	ctx->pattern_slots = (xm_pattern_slot_t*)
+		(pool + l.packed_state + sizeof(st));
 	ctx->samples_data = (xm_sample_point_t*)(base + h->samples_data);
 
 	#if HAS_INSTRUMENTS
@@ -217,6 +365,7 @@ static image_header_t image_layout(const xm_context_t* ctx) {
 	h.sizeof_pattern = sizeof(xm_pattern_t);
 	h.sizeof_slot = sizeof(xm_pattern_slot_t);
 	h.sizeof_point = sizeof(xm_sample_point_t);
+	h.slots_size = packed_write(ctx, NULL);
 
 	uint32_t n = align(sizeof(image_header_t), 4);
 	h.module = n;
@@ -228,8 +377,7 @@ static image_header_t image_layout(const xm_context_t* ctx) {
 	h.samples = n;
 	n = align(n + sizeof(xm_sample_t) * m->num_samples, 4);
 	h.slots = n;
-	n = align(n + sizeof(xm_pattern_slot_t) * m->num_rows
-	          * NUM_CHANNELS(m), 4);
+	n = align(n + h.slots_size, 4);
 	h.samples_data = n;
 	n = align(n + sizeof(xm_sample_point_t) * m->samples_data_length, 4);
 	h.image_size = n;
@@ -254,9 +402,7 @@ void xm_flash_write(const xm_context_t* ctx, char* out) {
 	#endif
 	__builtin_memcpy(out + h.samples, ctx->samples,
 	                 sizeof(xm_sample_t) * m->num_samples);
-	__builtin_memcpy(out + h.slots, ctx->pattern_slots,
-	                 sizeof(xm_pattern_slot_t) * m->num_rows
-	                 * NUM_CHANNELS(m));
+	packed_write(ctx, (uint8_t*)out + h.slots);
 	__builtin_memcpy(out + h.samples_data, ctx->samples_data,
 	                 sizeof(xm_sample_point_t) * m->samples_data_length);
 }

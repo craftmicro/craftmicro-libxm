@@ -1229,8 +1229,14 @@ static void xm_row(xm_context_t* ctx) {
 
 	xm_pattern_t* cur = ctx->patterns
 		+ ctx->module.pattern_table[ctx->current_table_index];
+	#if defined(XM_PACKED_PATTERNS) && XM_PACKED_PATTERNS
+	/* craftmicro-libxm: packed patterns, see fastmix/xm_flash.c */
+	xm_pattern_slot_t* xm_packed_row(xm_context_t*, const xm_pattern_t*);
+	xm_pattern_slot_t* s = xm_packed_row(ctx, cur);
+	#else
 	xm_pattern_slot_t* s = ctx->pattern_slots + NUM_CHANNELS(&ctx->module)
 		* (cur->rows_index + ctx->current_row);
+	#endif
 	xm_channel_context_t* ch = ctx->channels;
 	bool in_a_loop = false;
 

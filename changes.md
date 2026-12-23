@@ -6,6 +6,14 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Flash images now store pattern data packed: an empty position takes one
+  bit. The player unpacks one row at a time. The 35 music modules tested are
+  15% smaller in total (6% to 74% each). Measured load is unchanged on both
+  boards (Teensy 3.6: 6.77% packed and unpacked). There is no unpacked image
+  format.
+- First edit to an upstream file: 6 lines in `src/play.c`, inside
+  `#if XM_PACKED_PATTERNS`, that fetch each row through `xm_packed_row()`.
+  Programs that play from flash must define `XM_PACKED_PATTERNS=1`.
 - Added `fastmix/examples/esp32s3_usb_stream/`: plays a module from flash on
   an ESP32-S3 and sends the audio over the USB cable, and
   `fastmix/tools/usb_listen_macos.c`, which plays that stream on a Mac. The
