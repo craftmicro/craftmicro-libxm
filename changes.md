@@ -1,0 +1,22 @@
+# Changes
+
+Changes made in this fork, newest first. Changes that come from upstream
+([Artefact2/libxm](https://github.com/Artefact2/libxm)) are in the git history
+and are not listed here, except for the upstream commit each merge brought in.
+
+## 2026-12-24
+
+- Forked from upstream at commit `f39f47c` (19 November 2026).
+- Added `fastmix/`: an integer block mixer, `xm_fastmix_generate()`, as an
+  alternative to `xm_generate_samples()`. It produces 16-bit stereo output and
+  does its own volume ramping. Measured with an 8-channel module at 48 kHz,
+  interpolation and ramping on: 6.5% of a Teensy 3.6 (upstream's mixer: 42.3%)
+  and 7.1% of an ESP32-S3 (upstream's mixer: 45.5%).
+- Added `fastmix/test/`: a test for this computer that compares the new mixer
+  with upstream's on every module in `tests/`.
+- Added `fastmix/compat/stdbit.h`: stand-in for a C23 header that the Teensy,
+  ESP32 and macOS C libraries do not have.
+- Added `fastmix/tools/xm_to_h.py`: converts a module file to a C header.
+- Added `fastmix/examples/teensy3_dac/`: plays a module on a Teensy 3.5 or 3.6
+  through the two DAC pins.
+- Added `CLAUDE.md` and this file.

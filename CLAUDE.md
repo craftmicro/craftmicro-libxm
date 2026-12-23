@@ -1,0 +1,63 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A fork of [Artefact2/libxm](https://github.com/Artefact2/libxm), a library that plays XM, MOD and S3M tracker music. The fork adapts it for microcontrollers (tested on Teensy 3.6 and ESP32-S3). It is part of the Craft Micro family but does not depend on the Craft Micro SDK, and must stay usable without it.
+
+Priorities, in order: processor time, then RAM, then flash.
+
+`changes.md` lists what this fork has changed, by date. Add a short entry for every change that is merged.
+
+## Relationship with upstream
+
+- Remotes: `origin` is `craftmicro/craftmicro-libxm`, `upstream` is `Artefact2/libxm`.
+- `gh` treats a fork's parent as the default repository. Always pass `--repo craftmicro/craftmicro-libxm` to `gh pr` commands, or a pull request is opened against upstream.
+- The fork must stay mergeable with upstream. Upstream's folders are `src/`, `examples/`, `tests/` and `docs/`. Put new code in new files outside them (currently everything is in `fastmix/`). Keep any edit inside an upstream file to a few lines.
+- A fix that is not specific to microcontrollers belongs upstream, as a pull request to `Artefact2/libxm`. Ask the author of this fork before opening one.
+- Merge from upstream deliberately, not continuously. After a merge, run the mixer test and rebuild the example: `fastmix/xm_fastmix.c` reads upstream's internal structs (`src/xm_internal.h`), so a renamed field appears as a compile error there.
+
+## Constraints
+
+- Upstream is written in C23. It needs GCC 14 or newer, or a recent Clang. On ESP32 this means PlatformIO platform `espressif32` 9.0.0 or newer; the 6.x platforms use GCC 8.4 and cannot compile it.
+- libxm takes all its options as compiler definitions (`XM_RAMPING`, `XM_SAMPLE_TYPE` and so on; the list with defaults is in `src/CMakeLists.txt`). Every file in one build must get the same definitions, because they change struct layouts.
+- `xm.h` does not exist in the repository. CMake generates it from `src/xm.h.in`. Builds without CMake generate it themselves (see `fastmix/test/run.sh` and `fastmix/examples/teensy3_dac/gen_xm_h.py`).
+- libxm does not allocate memory. The caller asks for the size and supplies the memory.
+
+## fastmix
+
+`fastmix/xm_fastmix.c` is an alternative to upstream's `xm_generate_samples()`. It calls upstream's `xm_tick()` once per tick, then mixes each channel for all the frames up to the next tick, using integer arithmetic only. Upstream's mixer handles one frame at a time in float.
+
+- It requires `XM_RAMPING=0`, because it does its own ramping, and `XM_SAMPLE_TYPE` of `int8_t` or `int16_t`.
+- It detects a new note by comparing each channel's sample and position with what it left there after the previous tick. Upstream changes the position only when a note starts.
+- With ramping off, its output must match upstream's mixer to within rounding. `fastmix/test/` checks this.
+- Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` and `xm_reset_context()`, a play-from-flash loader, and audio output for boards other than Teensy 3.5/3.6.
+
+## Commands
+
+Compare the mixer with upstream's on this computer (needs a C23 compiler as `cc`):
+
+```bash
+sh fastmix/test/run.sh                       # all modules in tests/
+sh fastmix/test/run.sh path/to/file.xm       # one module
+SAMPLE_TYPE=int8_t INTERPOLATION=0 sh fastmix/test/run.sh   # other configurations
+```
+
+The script passes `-D_Float32=float` because Apple's Clang does not have that C23 type.
+
+Build and upload the Teensy example (the module to play is not in the repository):
+
+```bash
+cd fastmix/examples/teensy3_dac
+python3 ../../tools/xm_to_h.py path/to/file.xm module.h
+pio run -e teensy36 -t upload
+```
+
+The example prints a status line to serial once per second: position, the share of processor time spent generating audio, and the number of buffer underruns.
+
+Upstream's own build and tests use CMake (`cmake -Bbuild -Ssrc`, and `tests/CMakeLists.txt` with CTest). CMake is not installed on the author's computer.
+
+## Code style
+
+Follow upstream's style in C files: tabs for indentation, opening brace on the same line, `*` attached to the type, no space between a keyword and its parenthesis (`if(x)`).
