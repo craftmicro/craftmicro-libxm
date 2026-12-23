@@ -32,7 +32,17 @@ Priorities, in order: processor time, then RAM, then flash.
 - It requires `XM_RAMPING=0`, because it does its own ramping, and `XM_SAMPLE_TYPE` of `int8_t` or `int16_t`.
 - It detects a new note by comparing each channel's sample and position with what it left there after the previous tick. Upstream changes the position only when a note starts.
 - With ramping off, its output must match upstream's mixer to within rounding. `fastmix/test/` checks this.
-- Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` and `xm_reset_context()`, a play-from-flash loader, and audio output for boards other than Teensy 3.5/3.6.
+- Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` and `xm_reset_context()`, and audio output for boards other than Teensy 3.5/3.6.
+
+## Playing from flash
+
+Upstream's `xm_create_context()` copies the whole module into RAM, and stores patterns unpacked (5 bytes per note position). Most modules then do not fit in a microcontroller's RAM. `fastmix/xm_flash.c` avoids this: `fastmix/tools/pack.sh` runs upstream's loader on the computer and writes the arrays that playback only reads (patterns, sample data, instruments, sample descriptions) to a flash image, and `xm_flash_create()` builds a context whose pointers point into that image.
+
+- The image is a copy of upstream's internal structs. It is valid only in a program compiled with the same `XM_*` definitions as the tool that made it; `xm_flash_check()` compares struct sizes and a hash of the definitions. `fastmix/tools/build.sh` holds the definitions used on the computer. Keep them equal to the example's `platformio.ini`.
+- Upstream's own saved format (`xm_dump_context()`) cannot be used from flash: `xm_restore_context()` writes pointers into the data.
+- Instruments are copied to RAM if `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS` is on, and sample descriptions if `XM_TIMING_FUNCTIONS` is on, because those functions write to them. With `XM_LOOPING_TYPE=2`, 256 bytes of RAM per entry of the pattern order table are also needed; this is usually the largest part of the remaining RAM.
+- Any new upstream code that writes to patterns, sample data, instruments or samples during playback breaks this. `fastmix/test/run_flash.sh` detects it: the image is in write-protected memory during the test.
+- Not done yet: packing the pattern data (it is stored unpacked in the image, so it costs flash), and loading an image from a file or SD card.
 
 ## Commands
 
@@ -44,7 +54,14 @@ sh fastmix/test/run.sh path/to/file.xm       # one module
 SAMPLE_TYPE=int8_t INTERPOLATION=0 sh fastmix/test/run.sh   # other configurations
 ```
 
-The script passes `-D_Float32=float` because Apple's Clang does not have that C23 type.
+Check the play-from-flash loader (same arguments and options):
+
+```bash
+sh fastmix/test/run_flash.sh
+TIMING=0 MUTING=0 sh fastmix/test/run_flash.sh   # instruments and samples stay in flash
+```
+
+The scripts pass `-D_Float32=float` because Apple's Clang does not have that C23 type.
 
 Build and upload the Teensy example (the module to play is not in the repository):
 
@@ -52,6 +69,13 @@ Build and upload the Teensy example (the module to play is not in the repository
 cd fastmix/examples/teensy3_dac
 python3 ../../tools/xm_to_h.py path/to/file.xm module.h
 pio run -e teensy36 -t upload
+```
+
+Or play the module from flash (the options given to `pack.sh` must match the example's `build_flags`):
+
+```bash
+SAMPLE_TYPE=int8_t sh ../../tools/pack.sh path/to/file.xm module_flash.h module_flash
+pio run -e teensy36_flash -t upload
 ```
 
 The example prints a status line to serial once per second: position, the share of processor time spent generating audio, and the number of buffer underruns.
