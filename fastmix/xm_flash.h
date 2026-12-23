@@ -9,13 +9,19 @@
  * compiled into the program as a const array. xm_flash_create() then builds a
  * context in RAM that holds only the playback state and points at the image.
  *
- * The image is a copy of libxm's internal structs, so it depends on the XM_*
+ * Pattern data is packed in the image: empty positions take one bit. The
+ * player unpacks one row at a time. For this, every file of libxm and this
+ * file must be compiled with XM_PACKED_PATTERNS=1. A program compiled that way
+ * still plays modules loaded with xm_create_context().
+ *
+ * The image is also a copy of libxm's internal structs, so it depends on the XM_*
  * compiler definitions. The tool that makes the image and the program that
  * plays it must be compiled with the same definitions. xm_flash_check()
  * detects a mismatch.
  *
  * What stays in RAM:
  *  - the context and the state of each channel;
+ *  - one unpacked pattern row;
  *  - with XM_LOOPING_TYPE=2, 256 bytes per entry of the pattern order table;
  *  - the instruments, if XM_TIMING_FUNCTIONS or XM_MUTING_FUNCTIONS is on,
  *    and the sample descriptions, if XM_TIMING_FUNCTIONS is on, because those

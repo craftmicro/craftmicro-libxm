@@ -14,7 +14,7 @@ Priorities, in order: processor time, then RAM, then flash.
 
 - Remotes: `origin` is `craftmicro/craftmicro-libxm`, `upstream` is `Artefact2/libxm`.
 - `gh` treats a fork's parent as the default repository. Always pass `--repo craftmicro/craftmicro-libxm` to `gh pr` commands, or a pull request is opened against upstream.
-- The fork must stay mergeable with upstream. Upstream's folders are `src/`, `examples/`, `tests/` and `docs/`. Put new code in new files outside them (currently everything is in `fastmix/`). Keep any edit inside an upstream file to a few lines.
+- The fork must stay mergeable with upstream. Upstream's folders are `src/`, `examples/`, `tests/` and `docs/`. Put new code in new files outside them (currently everything is in `fastmix/`). Keep any edit inside an upstream file to a few lines. The only such edit so far is in `src/play.c`: 6 lines in `xm_row()` inside `#if XM_PACKED_PATTERNS`, marked with a `craftmicro-libxm` comment. If a merge from upstream conflicts there, re-apply those lines around upstream's new code.
 - A fix that is not specific to microcontrollers belongs upstream, as a pull request to `Artefact2/libxm`. Ask the author of this fork before opening one.
 - Merge from upstream deliberately, not continuously. After a merge, run the mixer test and rebuild the example: `fastmix/xm_fastmix.c` reads upstream's internal structs (`src/xm_internal.h`), so a renamed field appears as a compile error there.
 
@@ -38,11 +38,15 @@ Priorities, in order: processor time, then RAM, then flash.
 
 Upstream's `xm_create_context()` copies the whole module into RAM, and stores patterns unpacked (5 bytes per note position). Most modules then do not fit in a microcontroller's RAM. `fastmix/xm_flash.c` avoids this: `fastmix/tools/pack.sh` runs upstream's loader on the computer and writes the arrays that playback only reads (patterns, sample data, instruments, sample descriptions) to a flash image, and `xm_flash_create()` builds a context whose pointers point into that image.
 
+Pattern data is packed in the image: a row is a bit per channel (empty or not), then for each channel that is not empty a byte saying which bytes of the slot are not zero, then those bytes. `xm_packed_row()` in `xm_flash.c` unpacks the current row into a buffer in RAM, and the context's `pattern_slots` points at that buffer. Rows have no index: the next row starts where the previous one ended, and after a jump the rows of the pattern are skipped from its start. Packing was measured to cost no processor time (Teensy 3.6: 6.77% with and without), so there is no unpacked image format.
+
 - The image is a copy of upstream's internal structs. It is valid only in a program compiled with the same `XM_*` definitions as the tool that made it; `xm_flash_check()` compares struct sizes and a hash of the definitions. `fastmix/tools/build.sh` holds the definitions used on the computer. Keep them equal to the example's `platformio.ini`.
+- Every file of libxm and `xm_flash.c` must be compiled with `XM_PACKED_PATTERNS=1` to play from flash. `play.c` then calls `xm_packed_row()` for each row. That function recognises a context made by `xm_create_context()` (no marker before its slots) and returns its unpacked row, so such a program plays normally loaded modules too.
 - Upstream's own saved format (`xm_dump_context()`) cannot be used from flash: `xm_restore_context()` writes pointers into the data.
 - Instruments are copied to RAM if `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS` is on, and sample descriptions if `XM_TIMING_FUNCTIONS` is on, because those functions write to them. With `XM_LOOPING_TYPE=2`, 256 bytes of RAM per entry of the pattern order table are also needed; this is usually the largest part of the remaining RAM.
 - Any new upstream code that writes to patterns, sample data, instruments or samples during playback breaks this. `fastmix/test/run_flash.sh` detects it: the image is in write-protected memory during the test.
-- Not done yet: packing the pattern data (it is stored unpacked in the image, so it costs flash), and loading an image from a file or SD card.
+- `xm_print_pattern()` (debugging, `XM_VERBOSE` only) reads pattern data directly and does not work on a context made by `xm_flash_create()`.
+- Not done yet: loading an image from a file or SD card.
 
 ## Commands
 

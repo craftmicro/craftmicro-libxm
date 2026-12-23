@@ -57,7 +57,9 @@ int main(int argc, char** argv) {
 	fputs(";\n", o);
 	fclose(o);
 
-	printf("%s: image %u bytes (flash), RAM to play it %u bytes "
+	/* The RAM figure is for this computer. On a 32-bit microcontroller it
+	   is slightly lower, because pointers are smaller. */
+	printf("%s: image %u bytes (flash), RAM to play it about %u bytes "
 	       "(%u bytes when loaded with xm_create_context)\n",
 	       argv[2], size, xm_flash_size(image), ram_normal);
 	return 0;
