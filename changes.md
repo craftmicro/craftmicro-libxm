@@ -6,6 +6,14 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Added `fastmix/xm_flash.c`: plays a module from flash. A tool on the
+  computer (`fastmix/tools/pack.sh`) converts a module to a flash image; the
+  player keeps only the playback state in RAM. A 12-channel module that needs
+  598,543 bytes of RAM with upstream's loader plays on a Teensy 3.6 with
+  29,536 bytes.
+- Added `fastmix/test/run_flash.sh`: checks that a module played from a
+  write-protected flash image gives the same output as one loaded normally.
+- The Teensy example has a play-from-flash build (`teensy36_flash`).
 - Forked from upstream at commit `f39f47c` (19 November 2026).
 - Added `fastmix/`: an integer block mixer, `xm_fastmix_generate()`, as an
   alternative to `xm_generate_samples()`. It produces 16-bit stereo output and
