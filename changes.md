@@ -6,6 +6,11 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Added `library.json` and `fastmix/tools/pio_library.py`: a PlatformIO
+  project can use this repository as a library through `lib_deps`. The script
+  gives every libxm option a default that the project's `build_flags` can
+  override, and generates `xm.h`. The Craft Micro SDK's audio adapter
+  (`extras/adapters/libxm_music.h` in craftmicro-sdk) uses the library this way.
 - Flash images now store pattern data packed: an empty position takes one
   bit. The player unpacks one row at a time. The 35 music modules tested are
   15% smaller in total (6% to 74% each). Measured load is unchanged on both
