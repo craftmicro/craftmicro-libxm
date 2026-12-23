@@ -1,0 +1,4 @@
+# The module to play is supplied by the user and is not part of this repository.
+module_flash.h
+*.xm
+.pio/
