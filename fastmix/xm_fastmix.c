@@ -72,6 +72,15 @@ typedef struct voice_s voice_t;
 struct channel_s {
 	voice_t main; /* The note that libxm is playing on this channel */
 	voice_t tail; /* The previous note, fading to silence */
+	/* Volume of the channel, on top of the module's own volumes: see
+	   xm_fastmix_set_channel_volume(). 65536 = unchanged */
+	uint32_t volume;
+	uint32_t volume_target;
+	uint32_t volume_fade_left; /* Frames until volume reaches its target */
+	/* The note on this channel was faded out by
+	   xm_fastmix_fade_out_notes(). It stays silent until libxm starts
+	   another note here. */
+	bool faded_out;
 };
 typedef struct channel_s channel_t;
 
@@ -87,6 +96,8 @@ struct xm_fastmix_s {
 	char __pad;
 	uint16_t gain[2]; /* Left and right, 256 = unchanged */
 	uint32_t pitch; /* Multiplies every step, 65536 = unchanged */
+	xm_fastmix_row_hook_t row_hook;
+	void* row_hook_user;
 	channel_t channels[];
 };
 
@@ -113,6 +124,9 @@ xm_fastmix_t* xm_fastmix_create(void* pool, xm_context_t* ctx,
 	mix->ramp_frames = ramp_frames;
 	mix->gain[0] = mix->gain[1] = 256;
 	mix->pitch = 65536;
+	for(uint8_t i = 0; i < NUM_CHANNELS(&ctx->module); ++i) {
+		mix->channels[i].volume = mix->channels[i].volume_target = 65536;
+	}
 	while(ramp_frames > 1) {
 		ramp_frames >>= 1;
 		mix->ramp_shift++;
@@ -355,11 +369,12 @@ static void after_tick(xm_fastmix_t* mix) {
 			v->vol[0] = v->vol[1] = 0;
 			v->ramp_left = 0;
 			changed = true;
+			c->faded_out = false;
 		}
 		v->step = mix->pitch == 65536 ? ch->step : (uint32_t)
 			(((uint64_t)ch->step * mix->pitch) >> 16);
 
-		const bool muted = finished || CHANNEL_MUTED(ch)
+		const bool muted = finished || c->faded_out || CHANNEL_MUTED(ch)
 			|| (INSTRUMENT(ch) != NULL
 			    && INSTRUMENT_MUTED(INSTRUMENT(ch)));
 		for(uint8_t j = 0; j < 2; ++j) {
@@ -369,6 +384,9 @@ static void after_tick(xm_fastmix_t* mix) {
 			if(mix->gain[j] != 256) {
 				/* target is at most 2^22, gain at most 256 */
 				target = (target * mix->gain[j]) >> 8;
+			}
+			if(c->volume != 65536) {
+				target = (int32_t)(((int64_t)target * c->volume) >> 16);
 			}
 			if(target != v->target[j]) {
 				v->target[j] = target;
@@ -470,8 +488,29 @@ static void tick(xm_fastmix_t* mix) {
 		#endif
 	}
 
-	const bool starts_row = mix->one_shot && mix->state == STATE_PLAYING
-		&& next_tick_starts_row(ctx);
+	const bool row_starts = (mix->one_shot || mix->row_hook)
+		&& mix->state == STATE_PLAYING && next_tick_starts_row(ctx);
+	if(row_starts && mix->row_hook) {
+		/* Which row will xm_row() play? After a jump or a pattern
+		   break it is the row those name, in another pattern. */
+		uint8_t next = ctx->current_row;
+		bool new_pattern = next == 0;
+		#if HAS_JUMP_ROW
+		if(POSITION_JUMP(ctx) || PATTERN_BREAK(ctx)) {
+			next = ctx->jump_row;
+			new_pattern = PATTERN_BREAK(ctx);
+			#if HAS_POSITION_JUMP
+			/* A pattern loop (E6x) jumps inside the same pattern */
+			if(POSITION_JUMP(ctx)) {
+				new_pattern = next == 0
+					|| ctx->jump_dest != ctx->current_table_index;
+			}
+			#endif
+		}
+		#endif
+		mix->row_hook(mix->row_hook_user, next, new_pattern);
+	}
+	const bool starts_row = mix->one_shot && row_starts;
 	const uint8_t row = ctx->current_row;
 
 	/* Same timing as libxm's xm_sample(): each frame costs
@@ -506,6 +545,23 @@ static void tick(xm_fastmix_t* mix) {
 			#endif
 		}
 		mix->last_loop_count = count;
+	}
+
+	/* Channel volumes that are fading move towards their targets by the
+	   share of the fade that this tick covers. */
+	for(uint8_t i = 0; i < NUM_CHANNELS(&ctx->module); ++i) {
+		channel_t* c = mix->channels + i;
+		if(c->volume == c->volume_target) continue;
+		if(c->volume_fade_left <= mix->frames_left) {
+			c->volume = c->volume_target;
+			c->volume_fade_left = 0;
+			continue;
+		}
+		const int64_t distance =
+			(int64_t)c->volume_target - (int64_t)c->volume;
+		c->volume = (uint32_t)((int64_t)c->volume
+			+ distance * mix->frames_left / c->volume_fade_left);
+		c->volume_fade_left -= mix->frames_left;
 	}
 	after_tick(mix);
 
@@ -586,6 +642,33 @@ void xm_fastmix_set_pitch(xm_fastmix_t* mix, uint32_t pitch) {
 		mix->channels[i].main.step = (uint32_t)
 			(((uint64_t)mix->ctx->channels[i].step * pitch) >> 16);
 	}
+}
+
+void xm_fastmix_set_channel_volume(xm_fastmix_t* mix, uint8_t channel,
+                                   uint32_t volume, uint32_t fade_frames) {
+	if(channel >= NUM_CHANNELS(&mix->ctx->module)) return;
+	channel_t* c = mix->channels + channel;
+	c->volume_target = volume > 65536 ? 65536 : volume;
+	c->volume_fade_left = fade_frames;
+	if(fade_frames == 0) c->volume = c->volume_target;
+}
+
+uint32_t xm_fastmix_get_channel_volume(const xm_fastmix_t* mix,
+                                       uint8_t channel) {
+	if(channel >= NUM_CHANNELS(&mix->ctx->module)) return 0;
+	return mix->channels[channel].volume;
+}
+
+void xm_fastmix_fade_out_notes(xm_fastmix_t* mix) {
+	for(uint8_t i = 0; i < NUM_CHANNELS(&mix->ctx->module); ++i) {
+		mix->channels[i].faded_out = true;
+	}
+}
+
+void xm_fastmix_set_row_hook(xm_fastmix_t* mix, xm_fastmix_row_hook_t hook,
+                             void* user) {
+	mix->row_hook = hook;
+	mix->row_hook_user = user;
 }
 
 void xm_fastmix_set_one_shot(xm_fastmix_t* mix, bool one_shot) {

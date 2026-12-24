@@ -62,6 +62,22 @@ Pattern data is packed in the image: a row is a bit per channel (empty or not), 
 - Music and effects are compiled with one set of `XM_*` options, so they have the same sample width.
 - Not done yet: a way to play an effects module with more than 256 patterns, and reducing the RAM per slot further (about 0.9 kB; upstream's context struct holds a 256-byte pattern order table and a 256-byte default channel panning table that an effect does not need).
 
+## Adaptive music
+
+`fastmix/xm_adaptive.c` lets a program change music while it plays. Done so far: volumes per channel ("layers"), applied at a sync point (now, next row, beat, bar or pattern) with an optional fade, and sections (ranges of the pattern order that loop or continue with another section, with jumps between them at a sync point). `pack.sh` reads a description (JSON, next to the module with the same name, or `ADAPTIVE=<file>`) and adds names and tables to the header; the format is documented at the top of `fastmix/tools/adaptive_build.py`. The Craft Micro SDK's `XmMusic` uses all of it. Changing to another module with a fade-out is in the SDK's adapter (`XmSfx::changeMusic`), not in this library.
+
+- The mixer holds the mechanism and the controller holds the policy. `xm_fastmix.c` has a volume per channel, moved towards its target once per tick by the share of the fade that the tick covers, and a row hook that it calls before `xm_tick()` whenever that tick will start a row. The hook is told the row and whether a new pattern starts; it works this out from `current_row`, `position_jump`, `pattern_break`, `jump_row` and `jump_dest`, so check it if upstream changes `xm_row()`. The hook is also where section jumps are made (`enter_section()` in `xm_adaptive.c`): it sets `position_jump`, `jump_dest` and `jump_row`, which `xm_row()` acts on before it reads the row, as it does for the Bxx effect. This needs the position jump effect compiled in.
+- A section loops because the hook sees that the next row would be outside the section and jumps to the start of the section named in `next`. A position jump written in the music is obeyed and can leave the section.
+- "Now" for a section is done by setting `current_tick` to the tempo, so that the next tick starts a row, and jumping at that row.
+- With sections, rows are played many times on purpose, so `xm_adaptive_set_sections()` turns off libxm's loop limit and the mixer's reset of the volume on a loop. A section's `global_volume` replaces the reset. In a section table `global_volume` 0 is silence; "do not set" is `XM_SECTION_KEEP`.
+- `adaptive_build.py` runs `xm_adaptive_scan.c` (computer only), which plays the module through its pattern order with the mixer's row hook and records tempo, BPM and global volume when each section's first position starts. It turns a jump backwards into "next position", so that sections after a loop written in the music are reached. Its warning about notes without an instrument number has no automated test, because `sfx_build.py`, which makes the test modules, always writes an instrument number.
+- The text added to the header uses designated initialisers in the order of the structs, and defines `restrict` around its include of `xm_adaptive.h`, so that it compiles as C++. If a struct in `xm_adaptive.h` changes order, change `adaptive_build.py` too.
+- A mix in the header is one byte per channel (255 = the channel's own volume, which is also what volume 1 gives). `xm_adaptive_set_mix()` uses one queue entry per different volume in the mix, and refuses the whole mix if they do not all fit.
+- `xm_adaptive.c` has the request queue (one writer, one reader, as in `xm_sfx.c`) and, per channel, the change that waits for its sync point. Use `xm_adaptive_generate()` in place of `xm_fastmix_generate()`.
+- Only the first 32 channels can be controlled (one bit each in a request).
+- A module file does not say how many rows a beat or a bar has. The program sets it (`xm_adaptive_set_meter()`, default 4 rows per beat and 4 beats per bar). Bars are counted from the start of each pattern.
+- libxm's loader adds random dither when it converts 16-bit samples to 8 bits, with a state that persists between loads, so two loads of one file give slightly different sample data. A test that compares two outputs exactly must take both from one loaded context (`fastmix/test/adaptive.c` does).
+
 ## Commands
 
 Compare the mixer with upstream's on this computer (needs a C23 compiler as `cc`):
@@ -83,6 +99,12 @@ Check the sound effects player and `sfx_build.py` (it generates its own WAV file
 
 ```bash
 sh fastmix/test/run_sfx.sh
+```
+
+Check adaptive music, including the description that `pack.sh` reads (it generates its own modules):
+
+```bash
+sh fastmix/test/run_adaptive.sh
 ```
 
 Make an effects image from a folder of WAV files:
