@@ -6,6 +6,11 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Added `xm_fastmix_reset_volume_on_loop()`. A module that fades out at its
+  end by lowering its global volume is quiet or silent from its second pass
+  on, because nothing sets the global volume back. With the option on, the
+  mixer sets it back to the module's initial value when a new pass starts.
+  Off by default.
 - The USB audio stream of `fastmix/examples/esp32s3_usb_stream` now carries
   its sample rate (packet `XMP2`), and `fastmix/tools/usb_listen_macos.c`
   plays at that rate. Before, the listener always played at 48000 Hz. It still

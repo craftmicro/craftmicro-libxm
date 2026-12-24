@@ -53,6 +53,19 @@ uint32_t xm_fastmix_size(const xm_context_t* ctx);
 xm_fastmix_t* xm_fastmix_create(void* pool, xm_context_t* ctx,
                                 uint16_t ramp_frames);
 
+/** Choose what happens to the song's global volume when the song starts
+ * again after its end (when xm_get_loop_count() increases).
+ *
+ * A module can lower its global volume to fade out at its end, and nothing
+ * sets it back, so such a module is quiet or silent from its second pass on.
+ * With reset on, the global volume is set back to the module's initial value
+ * when a new pass starts. The first tick of the new pass still has the old
+ * volume. Off by default, which is what libxm's own mixer does.
+ *
+ * Needs XM_LOOPING_TYPE=2 (the default). xm_fastmix_create() turns it off.
+ */
+void xm_fastmix_reset_volume_on_loop(xm_fastmix_t* mix, bool reset);
+
 /** Generate audio.
  *
  * @param output receives 2*numframes values: left, right, left, right...

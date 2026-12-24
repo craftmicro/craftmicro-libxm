@@ -33,6 +33,7 @@ Priorities, in order: processor time, then RAM, then flash.
 - It requires `XM_RAMPING=0`, because it does its own ramping, and `XM_SAMPLE_TYPE` of `int8_t` or `int16_t`.
 - It detects a new note by comparing each channel's sample and position with what it left there after the previous tick. Upstream changes the position only when a note starts.
 - With ramping off, its output must match upstream's mixer to within rounding. `fastmix/test/` checks this.
+- `xm_fastmix_reset_volume_on_loop()` makes the mixer set the global volume back to the module's initial value when the loop count increases. It is off by default, and must stay off in `fastmix/test/`, where the output is compared with upstream's.
 - Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` and `xm_reset_context()`, and audio hardware output for boards other than Teensy 3.5/3.6.
 
 ## Playing from flash
