@@ -266,7 +266,7 @@ typedef struct {
 /* Offsets of the arrays that several contexts of one image can share (see
    xm_flash_shared_size). */
 typedef struct {
-	uint32_t instruments, samples, total;
+	uint32_t instruments, samples, row_loop_count, total;
 } shared_layout_t;
 
 static shared_layout_t shared_layout(const xm_module_t* m) {
@@ -279,6 +279,14 @@ static shared_layout_t shared_layout(const xm_module_t* m) {
 	l.samples = n;
 	#if SAMPLES_IN_RAM
 	n = align(n + sizeof(xm_sample_t) * m->num_samples, 8);
+	#endif
+	/* The loop table of a context that plays one pattern. Contexts that
+	   share it count each other's rows, so xm_get_loop_count() means
+	   nothing for them. Playback does not depend on the counts as long
+	   as no maximum loop count is set, and one_pattern() sets none. */
+	l.row_loop_count = n;
+	#if XM_LOOPING_TYPE == 2
+	n += MAX_ROWS_PER_PATTERN;
 	#endif
 	l.total = n;
 	(void)m;
@@ -297,7 +305,7 @@ static ram_layout_t ram_layout(const xm_module_t* m, bool own_arrays) {
 	if(own_arrays) n += shared_layout(m).total;
 	l.row_loop_count = n;
 	#if XM_LOOPING_TYPE == 2
-	n = align(n + MAX_ROWS_PER_PATTERN * m->length, 8);
+	if(own_arrays) n = align(n + MAX_ROWS_PER_PATTERN * m->length, 8);
 	#endif
 	l.packed_state = n;
 	n = align(n + sizeof(packed_state_t)
@@ -427,7 +435,9 @@ static xm_context_t* create(char* pool, const void* image, char* shared) {
 	#endif
 
 	#if XM_LOOPING_TYPE == 2
-	ctx->row_loop_count = (uint8_t*)(pool + l.row_loop_count);
+	ctx->row_loop_count = one
+		? (uint8_t*)(shared + shared_layout(&m).row_loop_count)
+		: (uint8_t*)(pool + l.row_loop_count);
 	#endif
 
 	xm_reset_context(ctx);

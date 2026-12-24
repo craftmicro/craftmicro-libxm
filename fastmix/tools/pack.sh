@@ -6,7 +6,7 @@
 #
 # The image only works in a program compiled with the same libxm options. They
 # are set by environment variables: see fastmix/tools/build.sh. Example:
-#     SAMPLE_TYPE=int8_t TIMING=0 MUTING=0 sh pack.sh song.xm module_flash.h
+#     SAMPLE_TYPE=int8_t sh pack.sh song.xm module_flash.h
 #
 # The program must also be compiled with -DXM_PACKED_PATTERNS=1.
 #

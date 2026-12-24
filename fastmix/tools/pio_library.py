@@ -14,8 +14,9 @@ Import("env")
 DEFAULTS = {
     "XM_SAMPLE_TYPE": "int16_t",
     "XM_LINEAR_INTERPOLATION": "1",
-    "XM_TIMING_FUNCTIONS": "1",
-    "XM_MUTING_FUNCTIONS": "1",
+    # Off: with either on, every instrument is copied from flash to RAM
+    "XM_TIMING_FUNCTIONS": "0",
+    "XM_MUTING_FUNCTIONS": "0",
     "XM_PACKED_PATTERNS": "1",
     "XM_RAMPING": "0",  # xm_fastmix does its own ramping
     "XM_SAMPLE_RATE": "0",

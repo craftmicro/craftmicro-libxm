@@ -45,7 +45,7 @@ Pattern data is packed in the image: a row is a bit per channel (empty or not), 
 - The image is a copy of upstream's internal structs. It is valid only in a program compiled with the same `XM_*` definitions as the tool that made it; `xm_flash_check()` compares struct sizes and a hash of the definitions. `fastmix/tools/build.sh` holds the definitions used on the computer. Keep them equal to the example's `platformio.ini`.
 - Every file of libxm and `xm_flash.c` must be compiled with `XM_PACKED_PATTERNS=1` to play from flash. `play.c` then calls `xm_packed_row()` for each row. That function recognises a context made by `xm_create_context()` (no marker before its slots) and returns its unpacked row, so such a program plays normally loaded modules too.
 - Upstream's own saved format (`xm_dump_context()`) cannot be used from flash: `xm_restore_context()` writes pointers into the data.
-- Instruments are copied to RAM if `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS` is on, and sample descriptions if `XM_TIMING_FUNCTIONS` is on, because those functions write to them. With `XM_LOOPING_TYPE=2`, 256 bytes of RAM per entry of the pattern order table are also needed; this is usually the largest part of the remaining RAM.
+- Instruments are copied to RAM if `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS` is on, and sample descriptions if `XM_TIMING_FUNCTIONS` is on, because those functions write to them. Both options are off by default in this fork's build scripts and library defaults for that reason (308 bytes of RAM per instrument); the tests must pass with them on too. With `XM_LOOPING_TYPE=2`, 256 bytes of RAM per entry of the pattern order table are also needed; this is usually the largest part of the remaining RAM.
 - Any new upstream code that writes to patterns, sample data, instruments or samples during playback breaks this. `fastmix/test/run_flash.sh` detects it: the image is in write-protected memory during the test.
 - `xm_print_pattern()` (debugging, `XM_VERBOSE` only) reads pattern data directly and does not work on a context made by `xm_flash_create()`.
 - Sample data can be stored at half rate to make the image smaller: `HALF_RATE=adaptive` or `HALF_RATE=full` given to `pack.sh` (`fastmix/tools/half_rate.c`, which runs on the computer only). A converted sample is low-pass filtered, every second frame is kept, and bit 31 of its `index` is set (`XM_FASTMIX_HALF_RATE`). Its length, loop and playback step keep their meaning in original frames, so libxm's code is unchanged; only `xm_fastmix.c` reads the data differently. The converted sample loses the upper half of its frequency range. `adaptive` converts only samples with little energy there (`HALF_RATE_DB`, default -30 dB) and never short waveforms. The program needs no setting, and the processor time is the same. Upstream's `xm_generate_samples()` cannot play such an image.
@@ -57,10 +57,10 @@ Pattern data is packed in the image: a row is a bit per channel (empty or not), 
 
 - Each slot is a context made by `xm_flash_create_one_pattern()` (pattern order of length 1, so its loop table is 256 bytes) plus an `xm_fastmix` mixer in one-shot mode. Starting an effect is: set the pattern, `xm_reset_context()`, `xm_set_sample_rate()` (the reset clears the rate), `xm_fastmix_restart()`.
 - One-shot mode decides that the pattern has ended by repeating the condition at the top of upstream's `xm_tick()` (`next_tick_starts_row()` in `xm_fastmix.c`) and then reading `current_row`, `position_jump` and `pattern_break`. After the end it keeps the last row going by setting `extra_rows` before each tick, as the pattern delay effect (EEx) does, so envelopes and fade-out continue. If upstream changes `xm_tick()` or `xm_row()`, check this code; `fastmix/test/run_sfx.sh` covers it.
-- The slots of one player share one RAM copy of the instruments and samples (needed only with `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS`). Without sharing, every slot would hold a copy.
+- The slots of one player share one loop table (256 bytes; nothing reads its counts, because a slot's context has no maximum loop count) and one RAM copy of the instruments and samples (needed only with `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS`). Without sharing, every slot would hold its own.
 - The functions that play, stop and change effects only add a request to a queue with one writer and one reader; `xm_sfx_mix()` handles the requests. This is what makes them safe to call while the mix runs in an interrupt or another task.
 - Music and effects are compiled with one set of `XM_*` options, so they have the same sample width.
-- Not done yet: a way to play an effects module with more than 256 patterns, and reducing the RAM per slot (the context holds a 256-byte pattern order table and a 256-byte loop table that an effect does not need).
+- Not done yet: a way to play an effects module with more than 256 patterns, and reducing the RAM per slot further (about 0.9 kB; upstream's context struct holds a 256-byte pattern order table and a 256-byte default channel panning table that an effect does not need).
 
 ## Commands
 
@@ -76,7 +76,7 @@ Check the play-from-flash loader (same arguments and options):
 
 ```bash
 sh fastmix/test/run_flash.sh
-TIMING=0 MUTING=0 sh fastmix/test/run_flash.sh   # instruments and samples stay in flash
+TIMING=1 MUTING=1 sh fastmix/test/run_flash.sh   # instruments and samples are copied to RAM
 ```
 
 Check the sound effects player and `sfx_build.py` (it generates its own WAV files; an optional argument is a file that receives example audio as 16-bit stereo at 48000 Hz without a header):

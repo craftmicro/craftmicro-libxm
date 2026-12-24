@@ -1,6 +1,6 @@
 {
   "name": "craftmicro-libxm",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Player for XM, MOD and S3M tracker music on microcontrollers. A fork of libxm with an integer mixer and playback from flash.",
   "keywords": "audio, music, xm, mod, s3m, tracker",
   "repository": {

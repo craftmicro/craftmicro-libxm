@@ -3,7 +3,10 @@
 # then call:   xm_build <output program> <source file>
 #
 # Environment variables set the libxm options (defaults in brackets):
-#   SAMPLE_TYPE [int16_t]   INTERPOLATION [1]   TIMING [1]   MUTING [1]
+#   SAMPLE_TYPE [int16_t]   INTERPOLATION [1]   TIMING [0]   MUTING [0]
+# TIMING and MUTING compile libxm's functions that report when notes were
+# played and that mute single channels and instruments. They cost RAM: the
+# instruments must then be copied from the flash image to RAM.
 # A flash image is only usable by a program built with the same SAMPLE_TYPE,
 # TIMING and MUTING.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -14,7 +17,7 @@ xm_build() {
 	# -D_Float32=float: Apple's Clang does not have that C23 type.
 	cc -std=c23 -O2 -DNDEBUG -w -D_Float32=float \
 		-DXM_VERBOSE=0 -DXM_LIBXM_DELTA_SAMPLES=0 -DXM_STRINGS=0 \
-		-DXM_TIMING_FUNCTIONS=${TIMING:-1} -DXM_MUTING_FUNCTIONS=${MUTING:-1} \
+		-DXM_TIMING_FUNCTIONS=${TIMING:-0} -DXM_MUTING_FUNCTIONS=${MUTING:-0} \
 		-DXM_MICROSTEP_BITS=12 -DXM_PACKED_PATTERNS=1 \
 		-DXM_PANNING_TYPE=8 -DXM_LOOPING_TYPE=2 -DXM_DISABLED_EFFECTS=0ULL \
 		-DXM_DISABLED_VOLUME_EFFECTS=0ULL -DXM_DISABLED_FEATURES=0ULL \
