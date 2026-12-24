@@ -18,10 +18,11 @@
 
 // One packet: this header, then frames * 2 samples of int16_t (left, right).
 struct packet_t {
-	char magic[4];           // "XMPK"
+	char magic[4];           // "XMP2"
 	uint16_t frames;
 	uint16_t load_permille;  // processor time spent generating audio, in 0.1%
 	uint32_t ram_bytes;      // RAM used by the module and the mixer
+	uint32_t rate;           // frames per second
 	int16_t samples[CHUNK * 2];
 };
 
@@ -46,8 +47,9 @@ void setup() {
 	xm_set_sample_rate(ctx, RATE);
 	uint32_t mix_ram = xm_fastmix_size(ctx);
 	mix = xm_fastmix_create(heap_caps_malloc(mix_ram, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), ctx, 256);
-	memcpy(packet.magic, "XMPK", 4);
+	memcpy(packet.magic, "XMP2", 4);
 	packet.frames = CHUNK;
+	packet.rate = RATE;
 	packet.ram_bytes = ram + mix_ram;
 	start_us = esp_timer_get_time();
 }
