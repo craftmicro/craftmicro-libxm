@@ -1,6 +1,6 @@
 {
   "name": "craftmicro-libxm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Player for XM, MOD and S3M tracker music on microcontrollers. A fork of libxm with an integer mixer and playback from flash.",
   "keywords": "audio, music, xm, mod, s3m, tracker",
   "repository": {
@@ -10,7 +10,7 @@
   "license": "WTFPL",
   "frameworks": "*",
   "platforms": "*",
-  "headers": ["xm.h", "xm_fastmix.h", "xm_flash.h"],
+  "headers": ["xm.h", "xm_fastmix.h", "xm_flash.h", "xm_sfx.h"],
   "build": {
     "srcDir": ".",
     "srcFilter": [
@@ -20,7 +20,8 @@
       "+<src/play.c>",
       "+<src/analyze.c>",
       "+<fastmix/xm_fastmix.c>",
-      "+<fastmix/xm_flash.c>"
+      "+<fastmix/xm_flash.c>",
+      "+<fastmix/xm_sfx.c>"
     ],
     "includeDir": "fastmix",
     "extraScript": "fastmix/tools/pio_library.py",

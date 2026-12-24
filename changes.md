@@ -6,6 +6,30 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Added a sound effects player, `fastmix/xm_sfx.c`. It plays effects from a
+  second module next to the music, and is independent of the music's context,
+  so the music can be replaced while effects play. In the effects module each
+  pattern is one effect (pattern 0 is effect 0). The program chooses a number
+  of slots when it creates the player; each slot plays one effect at a time.
+  When all slots are in use a new effect cuts the one that started first,
+  except effects played with `XM_SFX_PRIORITY`. `XM_SFX_SINGLE` makes an
+  effect that is played again reuse its own slot. Volume, pan and pitch can be
+  set per play and changed while the effect plays. RAM per slot is about
+  1.2 kB for a module with one channel.
+- Added `fastmix/tools/sfx_pack.sh` and `sfx_build.py`: they make an effects
+  module and its flash image from a folder of WAV files, numbered in
+  alphabetical order, with an enum of the effect names. An optional
+  `sfx.json` in the folder sets volume, pan, pitch, loop (with an optional
+  crossfade), envelope, sample rate, trimming, level, default flags and the
+  pattern rows of each effect.
+- `xm_fastmix` gained what the effects player needs: `xm_fastmix_generate_add()`
+  (adds to the output buffer), a gain and a pitch per mixer, one-shot mode
+  (the mixer stops at the end of the pattern and lets the notes finish),
+  `xm_fastmix_restart()` and `xm_fastmix_cut()`. `xm_flash` gained contexts
+  that play one pattern (`xm_flash_create_one_pattern()`), which several
+  slots use on one image. Playback of music is unchanged: the mixer and flash
+  tests give the same results as before.
+- Library version 0.2.0.
 - Added `xm_fastmix_reset_volume_on_loop()`. A module that fades out at its
   end by lowering its global volume is quiet or silent from its second pass
   on, because nothing sets the global volume back. With the option on, the

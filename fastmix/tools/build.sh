@@ -23,7 +23,7 @@ xm_build() {
 		-I"$OUT" -I"$ROOT/src" -I"$ROOT/fastmix" -I"$ROOT/fastmix/compat" \
 		-I"$ROOT/fastmix/tools" \
 		"$ROOT"/src/xm.c "$ROOT"/src/load.c "$ROOT"/src/play.c "$ROOT"/src/analyze.c \
-		"$ROOT"/fastmix/xm_fastmix.c "$ROOT"/fastmix/xm_flash.c \
+		"$ROOT"/fastmix/xm_fastmix.c "$ROOT"/fastmix/xm_flash.c "$ROOT"/fastmix/xm_sfx.c \
 		"$ROOT"/fastmix/tools/half_rate.c "$2" \
 		-lm -o "$1"
 }

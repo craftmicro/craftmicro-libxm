@@ -82,13 +82,27 @@ struct xm_fastmix_s {
 	uint8_t ramp_shift;
 	bool reset_volume_on_loop;
 	uint8_t last_loop_count;
-	char __pad[3];
+	bool one_shot;
+	uint8_t state; /* One-shot mode: see STATE_... */
+	char __pad;
+	uint16_t gain[2]; /* Left and right, 256 = unchanged */
+	uint32_t pitch; /* Multiplies every step, 65536 = unchanged */
 	channel_t channels[];
 };
 
-uint32_t xm_fastmix_size(const xm_context_t* ctx) {
+/* One-shot mode */
+#define STATE_PLAYING 0 /* Rows of the pattern are being played */
+#define STATE_HELD 1 /* The pattern has ended; its notes are still sounding */
+#define STATE_FINISHED 2 /* Nothing left to mix */
+#define STATE_CUT 3 /* Stopped; the notes are fading out, then finished */
+
+uint32_t xm_fastmix_size_for_channels(uint8_t num_channels) {
 	return (uint32_t)(sizeof(xm_fastmix_t)
-	                  + NUM_CHANNELS(&ctx->module) * sizeof(channel_t));
+	                  + num_channels * sizeof(channel_t));
+}
+
+uint32_t xm_fastmix_size(const xm_context_t* ctx) {
+	return xm_fastmix_size_for_channels(NUM_CHANNELS(&ctx->module));
 }
 
 xm_fastmix_t* xm_fastmix_create(void* pool, xm_context_t* ctx,
@@ -97,6 +111,8 @@ xm_fastmix_t* xm_fastmix_create(void* pool, xm_context_t* ctx,
 	__builtin_memset(mix, 0, xm_fastmix_size(ctx));
 	mix->ctx = ctx;
 	mix->ramp_frames = ramp_frames;
+	mix->gain[0] = mix->gain[1] = 256;
+	mix->pitch = 65536;
 	while(ramp_frames > 1) {
 		ramp_frames >>= 1;
 		mix->ramp_shift++;
@@ -340,15 +356,20 @@ static void after_tick(xm_fastmix_t* mix) {
 			v->ramp_left = 0;
 			changed = true;
 		}
-		v->step = ch->step;
+		v->step = mix->pitch == 65536 ? ch->step : (uint32_t)
+			(((uint64_t)ch->step * mix->pitch) >> 16);
 
 		const bool muted = finished || CHANNEL_MUTED(ch)
 			|| (INSTRUMENT(ch) != NULL
 			    && INSTRUMENT_MUTED(INSTRUMENT(ch)));
 		for(uint8_t j = 0; j < 2; ++j) {
-			const int32_t target = muted ? 0 : (int32_t)
+			int32_t target = muted ? 0 : (int32_t)
 				(ch->actual_volume[j] * AMPLIFICATION
 				 * (float)(65536 << VOL_FRAC));
+			if(mix->gain[j] != 256) {
+				/* target is at most 2^22, gain at most 256 */
+				target = (target * mix->gain[j]) >> 8;
+			}
 			if(target != v->target[j]) {
 				v->target[j] = target;
 				changed = true;
@@ -391,8 +412,110 @@ static void mix_block(xm_fastmix_t* mix, int32_t* acc, uint32_t n) {
 	}
 }
 
-void xm_fastmix_generate(xm_fastmix_t* mix, int16_t* output,
-                         uint32_t numframes) {
+/* One-shot mode: would the next xm_tick() start a row? This is the same
+   condition as at the top of xm_tick(). */
+static bool next_tick_starts_row(const xm_context_t* ctx) {
+	#if HAS_EFFECT(EFFECT_DELAY_PATTERN)
+	uint8_t tick = ctx->current_tick;
+	uint8_t done = ctx->extra_rows_done;
+	if(tick >= CURRENT_TEMPO(ctx)) {
+		tick = 0;
+		done++;
+	}
+	return tick == 0 && (!ctx->extra_rows || done > ctx->extra_rows);
+	#else
+	return ctx->current_tick == 0
+		|| ctx->current_tick >= CURRENT_TEMPO(ctx);
+	#endif
+}
+
+/* One-shot mode: is any note of the context still producing sound? */
+static bool anything_sounds(const xm_fastmix_t* mix) {
+	for(uint8_t i = 0; i < NUM_CHANNELS(&mix->ctx->module); ++i) {
+		const channel_t* c = mix->channels + i;
+		if(c->tail.smp != NULL) return true;
+		const voice_t* v = &c->main;
+		if(v->smp == NULL) continue;
+		if(v->smp->loop_length == 0
+		   && v->pos >= v->smp->length << BITS) continue;
+		/* A note is over when the module's own volume for it is zero
+		   (a fade-out, an envelope, a cut) and its ramp has ended. A
+		   note that is silent only because of the gain set with
+		   xm_fastmix_set_gain() is not over: the gain can be raised. */
+		const xm_channel_context_t* ch = mix->ctx->channels + i;
+		if(ch->actual_volume[0] == 0.f && ch->actual_volume[1] == 0.f
+		   && voice_is_silent(v)) continue;
+		return true;
+	}
+	return false;
+}
+
+/* Process one tick of the song. */
+static void tick(xm_fastmix_t* mix) {
+	xm_context_t* ctx = mix->ctx;
+
+	if(mix->one_shot && mix->state == STATE_HELD) {
+		#if HAS_EFFECT(EFFECT_DELAY_PATTERN)
+		/* The pattern has ended. Keep the last row going, the way the
+		   pattern delay effect (EEx) does: envelopes, fade-out and
+		   the row's own effects continue, and no new row starts. */
+		ctx->extra_rows = UINT8_MAX;
+		ctx->extra_rows_done = 1;
+		#else
+		/* Without that effect compiled in, the notes continue as
+		   they are, with no further ticks. */
+		mix->frames_left = UINT32_MAX;
+		if(!anything_sounds(mix)) mix->state = STATE_FINISHED;
+		return;
+		#endif
+	}
+
+	const bool starts_row = mix->one_shot && mix->state == STATE_PLAYING
+		&& next_tick_starts_row(ctx);
+	const uint8_t row = ctx->current_row;
+
+	/* Same timing as libxm's xm_sample(): each frame costs
+	   TICK_SUBSAMPLES, and a tick happens on the frame that cannot pay
+	   for itself. */
+	ctx->remaining_samples_in_tick -= TICK_SUBSAMPLES;
+	xm_tick(ctx);
+	mix->frames_left = 1
+		+ ctx->remaining_samples_in_tick / TICK_SUBSAMPLES;
+	ctx->remaining_samples_in_tick %= TICK_SUBSAMPLES;
+
+	if(starts_row) {
+		/* The row that was just started is the pattern's last one if
+		   nothing will jump from it and it is the last in the
+		   pattern, or if it breaks to the next pattern (Dxx).
+		   xm_row() moves current_row to the next row, or back to an
+		   earlier one when the pattern has ended. */
+		if(!POSITION_JUMP(ctx)
+		   && (PATTERN_BREAK(ctx) || ctx->current_row <= row)) {
+			mix->state = STATE_HELD;
+		}
+	}
+
+	if(mix->reset_volume_on_loop) {
+		/* The loop count is the number of earlier visits to the
+		   current row. It increases when the song starts a new
+		   pass. */
+		const uint8_t count = LOOP_COUNT(ctx);
+		if(count > mix->last_loop_count) {
+			#if HAS_GLOBAL_VOLUME
+			ctx->global_volume = DEFAULT_GLOBAL_VOLUME(&ctx->module);
+			#endif
+		}
+		mix->last_loop_count = count;
+	}
+	after_tick(mix);
+
+	if(mix->state == STATE_HELD && !anything_sounds(mix)) {
+		mix->state = STATE_FINISHED;
+	}
+}
+
+static void generate(xm_fastmix_t* mix, int16_t* output, uint32_t numframes,
+                     bool add) {
 	xm_context_t* ctx = mix->ctx;
 	int32_t acc[CHUNK_FRAMES * 2];
 
@@ -401,36 +524,31 @@ void xm_fastmix_generate(xm_fastmix_t* mix, int16_t* output,
 	#endif
 
 	while(numframes) {
-		if(mix->frames_left == 0) {
-			/* Same timing as libxm's xm_sample(): each frame costs
-			   TICK_SUBSAMPLES, and a tick happens on the frame
-			   that cannot pay for itself. */
-			ctx->remaining_samples_in_tick -= TICK_SUBSAMPLES;
-			xm_tick(ctx);
-			mix->frames_left = 1
-				+ ctx->remaining_samples_in_tick / TICK_SUBSAMPLES;
-			ctx->remaining_samples_in_tick %= TICK_SUBSAMPLES;
-			if(mix->reset_volume_on_loop) {
-				/* The loop count is the number of earlier visits
-				   to the current row. It increases when the song
-				   starts a new pass. */
-				const uint8_t count = LOOP_COUNT(ctx);
-				if(count > mix->last_loop_count) {
-					#if HAS_GLOBAL_VOLUME
-					ctx->global_volume =
-						DEFAULT_GLOBAL_VOLUME(&ctx->module);
-					#endif
-				}
-				mix->last_loop_count = count;
+		if(mix->state == STATE_FINISHED) {
+			if(!add) {
+				__builtin_memset(output, 0,
+				                 numframes * 2 * sizeof(int16_t));
 			}
-			after_tick(mix);
+			return;
+		}
+		if(mix->frames_left == 0) {
+			if(mix->state == STATE_CUT) {
+				mix->state = STATE_FINISHED;
+			} else {
+				tick(mix);
+			}
+			continue;
 		}
 
 		uint32_t n = numframes;
 		if(n > mix->frames_left) n = mix->frames_left;
 		if(n > CHUNK_FRAMES) n = CHUNK_FRAMES;
 
-		__builtin_memset(acc, 0, n * 2 * sizeof(int32_t));
+		if(add) {
+			for(uint32_t i = 0; i < n * 2; ++i) acc[i] = output[i];
+		} else {
+			__builtin_memset(acc, 0, n * 2 * sizeof(int32_t));
+		}
 		mix_block(mix, acc, n);
 
 		for(uint32_t i = 0; i < n * 2; ++i) {
@@ -444,4 +562,67 @@ void xm_fastmix_generate(xm_fastmix_t* mix, int16_t* output,
 		numframes -= n;
 		mix->frames_left -= n;
 	}
+}
+
+void xm_fastmix_generate(xm_fastmix_t* mix, int16_t* output,
+                         uint32_t numframes) {
+	generate(mix, output, numframes, false);
+}
+
+void xm_fastmix_generate_add(xm_fastmix_t* mix, int16_t* output,
+                             uint32_t numframes) {
+	generate(mix, output, numframes, true);
+}
+
+void xm_fastmix_set_gain(xm_fastmix_t* mix, uint16_t left, uint16_t right) {
+	mix->gain[0] = left > 256 ? 256 : left;
+	mix->gain[1] = right > 256 ? 256 : right;
+}
+
+void xm_fastmix_set_pitch(xm_fastmix_t* mix, uint32_t pitch) {
+	mix->pitch = pitch;
+	/* Notes that are sounding change now, not at the next tick. */
+	for(uint8_t i = 0; i < NUM_CHANNELS(&mix->ctx->module); ++i) {
+		mix->channels[i].main.step = (uint32_t)
+			(((uint64_t)mix->ctx->channels[i].step * pitch) >> 16);
+	}
+}
+
+void xm_fastmix_set_one_shot(xm_fastmix_t* mix, bool one_shot) {
+	mix->one_shot = one_shot;
+	mix->state = STATE_PLAYING;
+}
+
+bool xm_fastmix_finished(const xm_fastmix_t* mix) {
+	return mix->state == STATE_FINISHED;
+}
+
+/* Every sounding note becomes a tail that fades to silence. */
+static void notes_to_tails(xm_fastmix_t* mix) {
+	for(uint8_t i = 0; i < NUM_CHANNELS(&mix->ctx->module); ++i) {
+		channel_t* c = mix->channels + i;
+		voice_t* v = &c->main;
+		const bool ended = v->smp != NULL && v->smp->loop_length == 0
+			&& v->pos >= v->smp->length << BITS;
+		if(mix->ramp_frames && !voice_is_silent(v) && !ended) {
+			c->tail = *v;
+			c->tail.target[0] = c->tail.target[1] = 0;
+			start_ramp(mix, &c->tail);
+		}
+		__builtin_memset(v, 0, sizeof(*v));
+	}
+}
+
+void xm_fastmix_restart(xm_fastmix_t* mix) {
+	notes_to_tails(mix);
+	mix->frames_left = 0;
+	mix->state = STATE_PLAYING;
+	mix->last_loop_count = 0;
+}
+
+void xm_fastmix_cut(xm_fastmix_t* mix) {
+	notes_to_tails(mix);
+	/* No more ticks. The tails are mixed until their ramps end. */
+	mix->state = STATE_CUT;
+	mix->frames_left = mix->ramp_frames;
 }
