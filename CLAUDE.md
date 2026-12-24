@@ -34,7 +34,7 @@ Priorities, in order: processor time, then RAM, then flash.
 - It detects a new note by comparing each channel's sample and position with what it left there after the previous tick. Upstream changes the position only when a note starts.
 - With ramping off, its output must match upstream's mixer to within rounding. `fastmix/test/` checks this.
 - `xm_fastmix_reset_volume_on_loop()` makes the mixer set the global volume back to the module's initial value when the loop count increases. It is off by default, and must stay off in `fastmix/test/`, where the output is compared with upstream's.
-- Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` and `xm_reset_context()`, and audio hardware output for boards other than Teensy 3.5/3.6.
+- Not done yet: a fast path for ping-pong loops played backwards (they use the slow per-frame path), support for `xm_seek()` (after `xm_reset_context()` call `xm_fastmix_restart()`), and audio hardware output for boards other than Teensy 3.5/3.6.
 
 ## Playing from flash
 
@@ -51,6 +51,17 @@ Pattern data is packed in the image: a row is a bit per channel (empty or not), 
 - Sample data can be stored at half rate to make the image smaller: `HALF_RATE=adaptive` or `HALF_RATE=full` given to `pack.sh` (`fastmix/tools/half_rate.c`, which runs on the computer only). A converted sample is low-pass filtered, every second frame is kept, and bit 31 of its `index` is set (`XM_FASTMIX_HALF_RATE`). Its length, loop and playback step keep their meaning in original frames, so libxm's code is unchanged; only `xm_fastmix.c` reads the data differently. The converted sample loses the upper half of its frequency range. `adaptive` converts only samples with little energy there (`HALF_RATE_DB`, default -30 dB) and never short waveforms. The program needs no setting, and the processor time is the same. Upstream's `xm_generate_samples()` cannot play such an image.
 - Not done yet: loading an image from a file or SD card.
 
+## Sound effects
+
+`fastmix/xm_sfx.c` plays sound effects from a second flash image, independent of the music's context. In the effects module each pattern is one effect, and the pattern order is not used. `fastmix/tools/sfx_pack.sh` makes the image from a folder of WAV files (`sfx_build.py` writes the `.xm`, then the normal pack tool runs); a module made in a tracker is packed with `pack.sh`.
+
+- Each slot is a context made by `xm_flash_create_one_pattern()` (pattern order of length 1, so its loop table is 256 bytes) plus an `xm_fastmix` mixer in one-shot mode. Starting an effect is: set the pattern, `xm_reset_context()`, `xm_set_sample_rate()` (the reset clears the rate), `xm_fastmix_restart()`.
+- One-shot mode decides that the pattern has ended by repeating the condition at the top of upstream's `xm_tick()` (`next_tick_starts_row()` in `xm_fastmix.c`) and then reading `current_row`, `position_jump` and `pattern_break`. After the end it keeps the last row going by setting `extra_rows` before each tick, as the pattern delay effect (EEx) does, so envelopes and fade-out continue. If upstream changes `xm_tick()` or `xm_row()`, check this code; `fastmix/test/run_sfx.sh` covers it.
+- The slots of one player share one RAM copy of the instruments and samples (needed only with `XM_TIMING_FUNCTIONS` or `XM_MUTING_FUNCTIONS`). Without sharing, every slot would hold a copy.
+- The functions that play, stop and change effects only add a request to a queue with one writer and one reader; `xm_sfx_mix()` handles the requests. This is what makes them safe to call while the mix runs in an interrupt or another task.
+- Music and effects are compiled with one set of `XM_*` options, so they have the same sample width.
+- Not done yet: a way to play an effects module with more than 256 patterns, and reducing the RAM per slot (the context holds a 256-byte pattern order table and a 256-byte loop table that an effect does not need).
+
 ## Commands
 
 Compare the mixer with upstream's on this computer (needs a C23 compiler as `cc`):
@@ -66,6 +77,18 @@ Check the play-from-flash loader (same arguments and options):
 ```bash
 sh fastmix/test/run_flash.sh
 TIMING=0 MUTING=0 sh fastmix/test/run_flash.sh   # instruments and samples stay in flash
+```
+
+Check the sound effects player and `sfx_build.py` (it generates its own WAV files; an optional argument is a file that receives example audio as 16-bit stereo at 48000 Hz without a header):
+
+```bash
+sh fastmix/test/run_sfx.sh
+```
+
+Make an effects image from a folder of WAV files:
+
+```bash
+SAMPLE_TYPE=int8_t sh fastmix/tools/sfx_pack.sh path/to/folder sfx.h sfx
 ```
 
 The scripts pass `-D_Float32=float` because Apple's Clang does not have that C23 type.

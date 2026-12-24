@@ -263,11 +263,15 @@ typedef struct {
 	         total;
 } ram_layout_t;
 
-static ram_layout_t ram_layout(const xm_module_t* m) {
-	ram_layout_t l;
-	uint32_t n = align(sizeof(xm_context_t), 8);
-	l.channels = n;
-	n = align(n + sizeof(xm_channel_context_t) * NUM_CHANNELS(m), 8);
+/* Offsets of the arrays that several contexts of one image can share (see
+   xm_flash_shared_size). */
+typedef struct {
+	uint32_t instruments, samples, total;
+} shared_layout_t;
+
+static shared_layout_t shared_layout(const xm_module_t* m) {
+	shared_layout_t l;
+	uint32_t n = 0;
 	l.instruments = n;
 	#if INSTRUMENTS_IN_RAM
 	n = align(n + SIZEOF_INSTRUMENT * NUM_INSTRUMENTS(m), 8);
@@ -276,6 +280,21 @@ static ram_layout_t ram_layout(const xm_module_t* m) {
 	#if SAMPLES_IN_RAM
 	n = align(n + sizeof(xm_sample_t) * m->num_samples, 8);
 	#endif
+	l.total = n;
+	(void)m;
+	return l;
+}
+
+/* own_arrays: the instruments and samples that must be in RAM are in this
+   context's pool. Otherwise they are shared, outside the pool. */
+static ram_layout_t ram_layout(const xm_module_t* m, bool own_arrays) {
+	ram_layout_t l;
+	uint32_t n = align(sizeof(xm_context_t), 8);
+	l.channels = n;
+	n = align(n + sizeof(xm_channel_context_t) * NUM_CHANNELS(m), 8);
+	l.instruments = n + shared_layout(m).instruments;
+	l.samples = n + shared_layout(m).samples;
+	if(own_arrays) n += shared_layout(m).total;
 	l.row_loop_count = n;
 	#if XM_LOOPING_TYPE == 2
 	n = align(n + MAX_ROWS_PER_PATTERN * m->length, 8);
@@ -296,10 +315,66 @@ static void read_module(const void* image, xm_module_t* m) {
 uint32_t xm_flash_size(const void* image) {
 	xm_module_t m;
 	read_module(image, &m);
-	return ram_layout(&m).total;
+	return ram_layout(&m, true).total;
 }
 
+/* A context that plays one pattern has a pattern order of length 1. Its loop
+   table is then MAX_ROWS_PER_PATTERN bytes, whatever the module's length. */
+static void one_pattern(xm_module_t* m) {
+	m->length = 1;
+	m->pattern_table[0] = 0;
+	#if XM_LOOPING_TYPE != 1
+	m->restart_position = 0;
+	#endif
+	#if XM_LOOPING_TYPE == 2
+	m->max_loop_count = 0;
+	#endif
+}
+
+uint32_t xm_flash_size_one_pattern(const void* image) {
+	xm_module_t m;
+	read_module(image, &m);
+	one_pattern(&m);
+	return ram_layout(&m, false).total;
+}
+
+uint32_t xm_flash_shared_size(const void* image) {
+	xm_module_t m;
+	read_module(image, &m);
+	return shared_layout(&m).total;
+}
+
+static xm_context_t* create(char* pool, const void* image, char* shared);
+
 xm_context_t* xm_flash_create(char* pool, const void* image) {
+	return create(pool, image, NULL);
+}
+
+xm_context_t* xm_flash_create_one_pattern(char* pool, const void* image,
+                                          void* shared) {
+	return create(pool, image, shared);
+}
+
+uint16_t xm_flash_num_patterns(const void* image) {
+	xm_module_t m;
+	read_module(image, &m);
+	return m.num_patterns;
+}
+
+uint8_t xm_flash_num_channels(const void* image) {
+	xm_module_t m;
+	read_module(image, &m);
+	return NUM_CHANNELS(&m);
+}
+
+void xm_flash_set_pattern(xm_context_t* ctx, uint16_t pattern) {
+	ctx->module.pattern_table[0] = (uint8_t)pattern;
+}
+
+/* shared: NULL for a normal context. Otherwise the context plays one pattern
+   and its instruments and samples that must be in RAM are at shared. */
+static xm_context_t* create(char* pool, const void* image, char* shared) {
+	const bool one = shared != NULL;
 	const image_header_t* h = image;
 	/* The context's pointers are not const, because xm_create_context()
 	   fills the arrays. Playback only reads through them. */
@@ -307,8 +382,16 @@ xm_context_t* xm_flash_create(char* pool, const void* image) {
 
 	xm_module_t m;
 	read_module(image, &m);
-	ram_layout_t l = ram_layout(&m);
+	if(one) one_pattern(&m);
+	ram_layout_t l = ram_layout(&m, !one);
 	__builtin_memset(pool, 0, l.total);
+	[[maybe_unused]] char* arrays = pool;
+	if(one) {
+		/* Every context of the image copies the same data there. */
+		arrays = shared;
+		l.instruments = shared_layout(&m).instruments;
+		l.samples = shared_layout(&m).samples;
+	}
 
 	xm_context_t* ctx = (xm_context_t*)pool;
 	ctx->module = m;
@@ -327,7 +410,7 @@ xm_context_t* xm_flash_create(char* pool, const void* image) {
 
 	#if HAS_INSTRUMENTS
 	#if INSTRUMENTS_IN_RAM
-	ctx->instruments = (xm_instrument_t*)(pool + l.instruments);
+	ctx->instruments = (xm_instrument_t*)(arrays + l.instruments);
 	__builtin_memcpy(ctx->instruments, base + h->instruments,
 	                 SIZEOF_INSTRUMENT * NUM_INSTRUMENTS(&m));
 	#else
@@ -336,7 +419,7 @@ xm_context_t* xm_flash_create(char* pool, const void* image) {
 	#endif
 
 	#if SAMPLES_IN_RAM
-	ctx->samples = (xm_sample_t*)(pool + l.samples);
+	ctx->samples = (xm_sample_t*)(arrays + l.samples);
 	__builtin_memcpy(ctx->samples, base + h->samples,
 	                 sizeof(xm_sample_t) * m.num_samples);
 	#else

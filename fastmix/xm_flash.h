@@ -57,6 +57,35 @@ uint32_t xm_flash_size(const void* image);
     @return the context, which is at the start of pool */
 xm_context_t* xm_flash_create(char* pool, const void* image);
 
+/** Like xm_flash_size() and xm_flash_create(), for a context that plays one
+    pattern of the image instead of the song: its pattern order has a single
+    entry, chosen with xm_flash_set_pattern(). Such a context needs less RAM
+    than a normal one when the song is long. xm_sfx.c uses one per sound
+    effect that can play at the same time.
+
+    Several such contexts of one image share the instruments and samples that
+    must be in RAM (they are in RAM only with XM_TIMING_FUNCTIONS or
+    XM_MUTING_FUNCTIONS; the functions those options add then give the same
+    answer for every context that shares).
+    @param shared memory of xm_flash_shared_size(image) bytes, aligned to 8
+           bytes, the same for every context that shares. Not NULL, also when
+           that size is 0 */
+uint32_t xm_flash_size_one_pattern(const void* image);
+uint32_t xm_flash_shared_size(const void* image);
+xm_context_t* xm_flash_create_one_pattern(char* pool, const void* image,
+                                          void* shared);
+
+/** Chooses the pattern that a context made by xm_flash_create_one_pattern()
+    plays. Call xm_reset_context() afterwards.
+    @param pattern 0 to xm_flash_num_patterns(image) - 1, and at most 255 */
+void xm_flash_set_pattern(xm_context_t* ctx, uint16_t pattern);
+
+/** @return the number of patterns in an image. */
+uint16_t xm_flash_num_patterns(const void* image);
+
+/** @return the number of channels of the module in an image. */
+uint8_t xm_flash_num_channels(const void* image);
+
 /** @return the size in bytes of the image xm_flash_write() makes from a
     context that was made by xm_create_context(). */
 uint32_t xm_flash_image_size(const xm_context_t* ctx);

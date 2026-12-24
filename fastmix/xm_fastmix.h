@@ -39,6 +39,9 @@ typedef struct xm_fastmix_s xm_fastmix_t;
 /** Number of bytes of memory that xm_fastmix_create() needs for a context. */
 uint32_t xm_fastmix_size(const xm_context_t* ctx);
 
+/** The same, for a context whose module has this number of channels. */
+uint32_t xm_fastmix_size_for_channels(uint8_t num_channels);
+
 /** Create a mixer for a context.
  *
  * @param pool memory of at least xm_fastmix_size(ctx) bytes, aligned as
@@ -73,6 +76,50 @@ void xm_fastmix_reset_volume_on_loop(xm_fastmix_t* mix, bool reset);
  */
 void xm_fastmix_generate(xm_fastmix_t* mix, int16_t* output,
                          uint32_t numframes);
+
+/** Like xm_fastmix_generate(), but adds the audio to what output already
+ * holds (with clipping) instead of replacing it. This is how a second player,
+ * for example sound effects (see xm_sfx.h), is mixed with music.
+ */
+void xm_fastmix_generate_add(xm_fastmix_t* mix, int16_t* output,
+                             uint32_t numframes);
+
+/** Set a volume for the left and the right output, on top of all volumes of
+ * the module. 256 is unchanged (the default and the maximum), 0 is silent.
+ * It takes effect at the next tick, with the usual ramp.
+ */
+void xm_fastmix_set_gain(xm_fastmix_t* mix, uint16_t left, uint16_t right);
+
+/** Multiply the playback rate of every note. 65536 is unchanged (the
+ * default); 131072 is one octave higher. It takes effect at once.
+ */
+void xm_fastmix_set_pitch(xm_fastmix_t* mix, uint32_t pitch);
+
+/** One-shot mode plays one pattern once, for a sound effect. xm_sfx.c uses it.
+ *
+ * In this mode the mixer stops starting rows when the pattern that is playing
+ * ends: after its last row, or after a row with a pattern break (Dxx). The
+ * notes that are sounding continue, with their envelopes, fade-out and the
+ * last row's effects, until all of them are silent or their samples have
+ * ended. Then the mixer is finished and produces nothing. A position jump
+ * (Bxx) or a pattern loop (E6x) is followed, so a pattern that jumps to its
+ * own start never ends, and a looped sample that never fades never ends.
+ */
+void xm_fastmix_set_one_shot(xm_fastmix_t* mix, bool one_shot);
+
+/** One-shot mode: true when nothing is left to play. */
+bool xm_fastmix_finished(const xm_fastmix_t* mix);
+
+/** Start again after the context was reset with xm_reset_context(). The
+ * notes that are sounding fade out over the ramp length while the new
+ * playback starts. Unlike xm_fastmix_create(), it keeps the settings.
+ */
+void xm_fastmix_restart(xm_fastmix_t* mix);
+
+/** Stop: the notes that are sounding fade out over the ramp length, then the
+ * mixer is finished (see xm_fastmix_finished) until xm_fastmix_restart().
+ */
+void xm_fastmix_cut(xm_fastmix_t* mix);
 
 #ifdef __cplusplus
 }
