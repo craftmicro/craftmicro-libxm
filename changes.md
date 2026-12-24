@@ -6,6 +6,10 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- The USB audio stream of `fastmix/examples/esp32s3_usb_stream` now carries
+  its sample rate (packet `XMP2`), and `fastmix/tools/usb_listen_macos.c`
+  plays at that rate. Before, the listener always played at 48000 Hz. It still
+  plays the older `XMPK` packets.
 - Added half-rate sample storage. `fastmix/tools/pack.sh` takes
   `HALF_RATE=adaptive` or `HALF_RATE=full` and then stores instrument samples
   at half their rate (`fastmix/tools/half_rate.c`); `xm_fastmix.c` plays them.

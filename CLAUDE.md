@@ -94,6 +94,8 @@ cc -O2 ../../tools/usb_listen_macos.c -framework AudioToolbox -o /tmp/usb_listen
 /tmp/usb_listen /dev/cu.usbmodem11101        # prints load, RAM and buffer state once per second
 ```
 
+Each packet of the stream carries its sample rate (packet `XMP2`), and the listener plays at that rate. The Craft Micro SDK's `ESP32_USB_stream_audio.h` sends the same packets: change the format in both places together.
+
 The ESP32-S3 has no analogue output pins and no Bluetooth Classic, so it cannot send audio to ordinary Bluetooth speakers (A2DP). Real audio output on it needs an I2S board or a PDM pin.
 
 The Teensy example prints a status line to serial once per second: position, the share of processor time spent generating audio, and the number of buffer underruns.

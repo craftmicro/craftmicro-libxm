@@ -1,5 +1,5 @@
 /* Plays the audio that fastmix/examples/esp32s3_usb_stream sends over USB.
-   macOS only. It uses the system's audio library, so nothing needs to be
+   The stream says what its sample rate is. macOS only. It uses the system's audio library, so nothing needs to be
    installed.
 
    Build: cc -O2 usb_listen_macos.c -framework AudioToolbox -o usb_listen
@@ -15,10 +15,14 @@
 #include <time.h>
 #include <unistd.h>
 
-#define RATE 48000
-#define RING (RATE * 2) /* frames: 2 seconds */
-#define START_FRAMES (RATE / 5) /* start, or restart, playing with 200 ms held */
-#define MAX_FRAMES (RATE / 2) /* with more than 500 ms held, skip to 200 ms */
+#define MAX_RATE 96000
+#define RING (MAX_RATE * 2) /* frames: at least 2 seconds */
+#define START_FRAMES (rate / 5) /* start, or restart, playing with 200 ms held */
+#define MAX_FRAMES (rate / 2) /* with more than 500 ms held, skip to 200 ms */
+
+/* Frames per second of the stream. 0 until the first packet has arrived. */
+static unsigned rate;
+static AudioQueueRef queue;
 
 /* Frames received and not yet played. The reader thread writes at head, the
    audio thread reads at tail. */
@@ -62,6 +66,36 @@ static void fill(void* unused, AudioQueueRef q, AudioQueueBufferRef b) {
 	AudioQueueEnqueueBuffer(q, b, 0, NULL);
 }
 
+/* Open the audio output at the stream's rate. Called for the first packet,
+   and again if the rate changes (the board was given another program). */
+static void open_output(unsigned new_rate) {
+	if(queue) {
+		AudioQueueStop(queue, true);
+		AudioQueueDispose(queue, true);
+		queue = NULL;
+	}
+	atomic_store(&playing, false);
+	atomic_store(&tail, atomic_load(&head)); /* discard what is held */
+	rate = new_rate;
+	AudioStreamBasicDescription f = {
+		.mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
+		.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+		.mBytesPerPacket = 4, .mFramesPerPacket = 1, .mBytesPerFrame = 4,
+		.mChannelsPerFrame = 2, .mBitsPerChannel = 16,
+	};
+	if(AudioQueueNewOutput(&f, fill, NULL, NULL, NULL, 0, &queue)) {
+		fprintf(stderr, "cannot open the audio output at %u Hz\n", rate);
+		exit(1);
+	}
+	for(int i = 0; i < 3; ++i) {
+		AudioQueueBufferRef b;
+		AudioQueueAllocateBuffer(queue, (rate / 48) * 4, &b); /* 21 ms */
+		fill(NULL, queue, b);
+	}
+	AudioQueueStart(queue, NULL);
+	printf("playing at %u Hz\n", rate);
+}
+
 int main(int argc, char** argv) {
 	if(argc < 2) {
 		fprintf(stderr, "usage: %s /dev/cu.usbmodemXXXX [seconds]\n", argv[0]);
@@ -78,27 +112,10 @@ int main(int argc, char** argv) {
 	tcsetattr(fd, TCSANOW, &t);
 	tcflush(fd, TCIFLUSH); /* discard what arrived before now */
 
-	AudioStreamBasicDescription f = {
-		.mSampleRate = RATE, .mFormatID = kAudioFormatLinearPCM,
-		.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
-		.mBytesPerPacket = 4, .mFramesPerPacket = 1, .mBytesPerFrame = 4,
-		.mChannelsPerFrame = 2, .mBitsPerChannel = 16,
-	};
-	AudioQueueRef q;
-	if(AudioQueueNewOutput(&f, fill, NULL, NULL, NULL, 0, &q)) {
-		fprintf(stderr, "cannot open the audio output\n");
-		return 1;
-	}
-	for(int i = 0; i < 3; ++i) {
-		AudioQueueBufferRef b;
-		AudioQueueAllocateBuffer(q, 1024 * 4, &b);
-		fill(NULL, q, b);
-	}
-	AudioQueueStart(q, NULL);
-
-	/* Packet: "XMPK", uint16 frames, uint16 load in 0.1%, uint32 RAM bytes,
-	   then frames * 2 int16 samples. Bytes that are not part of a packet
-	   (for example the board's start-up text) are skipped. */
+	/* Packet: "XMP2", uint16 frames, uint16 load in 0.1%, uint32 RAM bytes,
+	   uint32 sample rate, then frames * 2 int16 samples. The older packet
+	   "XMPK" has no sample rate and is 48000 Hz. Bytes that are not part of
+	   a packet (for example the board's start-up text) are skipped. */
 	static uint8_t buf[65536];
 	size_t have = 0;
 	unsigned long long frames_total = 0, skipped = 0;
@@ -109,17 +126,23 @@ int main(int argc, char** argv) {
 		if(n < 0) { perror("read"); return 1; }
 		have += (size_t)n;
 		size_t at = 0;
-		while(have - at >= 12) {
-			if(memcmp(buf + at, "XMPK", 4)) { ++at; ++skipped; continue; }
+		while(have - at >= 16) {
+			const bool v2 = !memcmp(buf + at, "XMP2", 4);
+			if(!v2 && memcmp(buf + at, "XMPK", 4)) { ++at; ++skipped; continue; }
+			const size_t header = v2 ? 16 : 12;
 			uint16_t frames, load;
-			uint32_t ram;
+			uint32_t ram, packet_rate = 48000;
 			memcpy(&frames, buf + at + 4, 2);
 			memcpy(&load, buf + at + 6, 2);
 			memcpy(&ram, buf + at + 8, 4);
-			if(frames > 4096) { ++at; ++skipped; continue; }
-			size_t size = 12 + (size_t)frames * 4;
+			if(v2) memcpy(&packet_rate, buf + at + 12, 4);
+			if(frames > 4096 || packet_rate < 4000 || packet_rate > MAX_RATE) {
+				++at; ++skipped; continue;
+			}
+			size_t size = header + (size_t)frames * 4;
 			if(have - at < size) break;
-			const uint8_t* p = buf + at + 12;
+			if(packet_rate != rate) open_output(packet_rate);
+			const uint8_t* p = buf + at + header;
 			unsigned h = atomic_load(&head);
 			for(unsigned i = 0; i < frames; ++i, p += 4) {
 				if((h + 1) % RING == atomic_load(&tail)) break; /* full: drop */
@@ -136,8 +159,8 @@ int main(int argc, char** argv) {
 				last = now;
 				printf("received %.1f s of audio in %ld s, generate load %.1f%%, RAM %u bytes, "
 				       "peak %u, buffered %u ms, gaps %u, trims %u, skipped bytes %llu\n",
-				       (double)frames_total / RATE, (long)(now - start), load / 10.0, ram,
-				       peak, held() * 1000 / RATE, atomic_load(&gaps), atomic_load(&trims), skipped);
+				       (double)frames_total / rate, (long)(now - start), load / 10.0, ram,
+				       peak, held() * 1000 / rate, atomic_load(&gaps), atomic_load(&trims), skipped);
 				fflush(stdout);
 				peak = 0;
 			}
