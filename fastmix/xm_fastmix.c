@@ -80,7 +80,9 @@ struct xm_fastmix_s {
 	uint32_t frames_left; /* Frames to mix before the next xm_tick() */
 	uint16_t ramp_frames;
 	uint8_t ramp_shift;
-	char __pad[5];
+	bool reset_volume_on_loop;
+	uint8_t last_loop_count;
+	char __pad[3];
 	channel_t channels[];
 };
 
@@ -100,6 +102,11 @@ xm_fastmix_t* xm_fastmix_create(void* pool, xm_context_t* ctx,
 		mix->ramp_shift++;
 	}
 	return mix;
+}
+
+void xm_fastmix_reset_volume_on_loop(xm_fastmix_t* mix, bool reset) {
+	mix->reset_volume_on_loop = reset;
+	mix->last_loop_count = LOOP_COUNT(mix->ctx);
 }
 
 /* Bring a position that is past the end of the sample back into the loop.
@@ -403,6 +410,19 @@ void xm_fastmix_generate(xm_fastmix_t* mix, int16_t* output,
 			mix->frames_left = 1
 				+ ctx->remaining_samples_in_tick / TICK_SUBSAMPLES;
 			ctx->remaining_samples_in_tick %= TICK_SUBSAMPLES;
+			if(mix->reset_volume_on_loop) {
+				/* The loop count is the number of earlier visits
+				   to the current row. It increases when the song
+				   starts a new pass. */
+				const uint8_t count = LOOP_COUNT(ctx);
+				if(count > mix->last_loop_count) {
+					#if HAS_GLOBAL_VOLUME
+					ctx->global_volume =
+						DEFAULT_GLOBAL_VOLUME(&ctx->module);
+					#endif
+				}
+				mix->last_loop_count = count;
+			}
 			after_tick(mix);
 		}
 
