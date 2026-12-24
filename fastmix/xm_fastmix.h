@@ -95,6 +95,52 @@ void xm_fastmix_set_gain(xm_fastmix_t* mix, uint16_t left, uint16_t right);
  */
 void xm_fastmix_set_pitch(xm_fastmix_t* mix, uint32_t pitch);
 
+/** Set the volume of one channel of the module, on top of all volumes of the
+ * module. Adaptive music uses it to switch layers of the music on and off
+ * (see xm_adaptive.h). A channel at volume 0 keeps playing silently, so it is
+ * at the right place in the music when its volume is raised, and it costs
+ * almost no processor time while it is silent.
+ *
+ * Call it from the same thread as xm_fastmix_generate(), or while that
+ * function is not running. xm_adaptive.h has functions that are safe to call
+ * from another thread.
+ *
+ * @param channel 0 is the first channel
+ * @param volume 0 (silent) to 65536 (unchanged, the default)
+ * @param fade_frames number of output frames over which the volume moves to
+ * the new value, in a straight line. 0: at the next tick, spread over the
+ * ramp length
+ */
+void xm_fastmix_set_channel_volume(xm_fastmix_t* mix, uint8_t channel,
+                                   uint32_t volume, uint32_t fade_frames);
+
+/** @return the volume of a channel now, which is between the old and the new
+ * value while a fade is in progress. */
+uint32_t xm_fastmix_get_channel_volume(const xm_fastmix_t* mix,
+                                       uint8_t channel);
+
+/** Fade out every note that is sounding, over the ramp length, starting at
+ * the next tick. libxm keeps playing those notes; they are silent until
+ * another note starts on their channel. Adaptive music uses it when the song
+ * jumps to another place, so that notes of the old place do not continue.
+ * Call it from the same thread as xm_fastmix_generate().
+ */
+void xm_fastmix_fade_out_notes(xm_fastmix_t* mix);
+
+/** A function that the mixer calls each time a row of a pattern is about to
+ * be played, before libxm reads the row. It runs inside
+ * xm_fastmix_generate().
+ * @param row the number of the row in its pattern
+ * @param new_pattern true if the row is the first one played of a pattern:
+ * the song moved to its next position or jumped to another one
+ */
+typedef void (*xm_fastmix_row_hook_t)(void* user, uint8_t row,
+                                      bool new_pattern);
+
+/** Set the row hook, or NULL for none (the default). */
+void xm_fastmix_set_row_hook(xm_fastmix_t* mix, xm_fastmix_row_hook_t hook,
+                             void* user);
+
 /** One-shot mode plays one pattern once, for a sound effect. xm_sfx.c uses it.
  *
  * In this mode the mixer stops starting rows when the pattern that is playing

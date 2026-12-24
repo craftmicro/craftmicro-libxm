@@ -6,6 +6,34 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- Library version 0.4.0.
+- Added the first part of adaptive music, `fastmix/xm_adaptive.c`: the
+  program sets the volume of any channels of a module while it plays, to
+  switch layers of the music on and off. A change takes effect at once or
+  when the next row, beat, bar or pattern starts, and can be spread over a
+  fade time. Silent channels keep playing, so a layer that is switched on is
+  at the right place in the music. For this, `xm_fastmix` gained a volume per
+  channel (`xm_fastmix_set_channel_volume()`) and a function that it calls
+  before each row (`xm_fastmix_set_row_hook()`). RAM: 12 bytes per channel in
+  the mixer, and about 200 bytes plus 12 per channel for the controller.
+  Without requests the output is identical to before.
+- Added sections to adaptive music: a section is a range of the pattern
+  order that loops, or continues with another section. The program asks for
+  a section and the song jumps to it at once or at the next row, beat, bar or
+  pattern, optionally keeping the row and optionally fading out the notes
+  that are sounding (`xm_fastmix_fade_out_notes()`). A section can set the
+  tempo, BPM and global volume when it starts, and have its own metre. The
+  jump sets the state of libxm's position jump effect, so no upstream file
+  is changed.
+- `pack.sh` reads a description of a module's adaptive music from a JSON file
+  next to the module (`song.xm` and `song.json`) and adds names and tables to
+  the header: layers (names for channels), mixes (a volume per layer) and
+  sections. `xm_adaptive_configure()` takes the table and
+  `xm_adaptive_set_mix()` applies a mix. The tool plays the module on the
+  computer to find the tempo, BPM and global volume at the start of each
+  section, and warns about notes whose instrument depends on what was played
+  before their section (`fastmix/tools/adaptive_build.py`,
+  `fastmix/tools/xm_adaptive_scan.c`).
 - `XM_TIMING_FUNCTIONS` and `XM_MUTING_FUNCTIONS` are now off by default in
   `fastmix/tools/build.sh`, `fastmix/tools/pio_library.py` and the two
   examples. With either on, every instrument of a module is copied from the
