@@ -6,6 +6,20 @@ and are not listed here, except for the upstream commit each merge brought in.
 
 ## 2026-12-24
 
+- `XM_TIMING_FUNCTIONS` and `XM_MUTING_FUNCTIONS` are now off by default in
+  `fastmix/tools/build.sh`, `fastmix/tools/pio_library.py` and the two
+  examples. With either on, every instrument of a module is copied from the
+  flash image to RAM (308 bytes each), because those functions write to
+  them. A project that needs libxm's functions for muting single channels or
+  instruments, or for reading when notes were played, turns them on again
+  with `-DXM_TIMING_FUNCTIONS=1 -DXM_MUTING_FUNCTIONS=1` and packs its images
+  with `TIMING=1 MUTING=1`. **Flash images made before this change must be
+  made again**: `xm_flash_check()` rejects them. Measured on a Teensy 3.6 with
+  one piece of music and five effects: music RAM 9,424 to 7,648 bytes.
+- The slots of a sound effects player share one loop table. Together with
+  the change above, 4 slots need 3,840 bytes on a Teensy 3.6 (before: 6,320),
+  about 0.9 kB per slot.
+- Library version 0.3.0.
 - Added a sound effects player, `fastmix/xm_sfx.c`. It plays effects from a
   second module next to the music, and is independent of the music's context,
   so the music can be replaced while effects play. In the effects module each

@@ -23,7 +23,8 @@
  *  - the context and the state of each channel;
  *  - one unpacked pattern row;
  *  - with XM_LOOPING_TYPE=2, 256 bytes per entry of the pattern order table;
- *  - the instruments, if XM_TIMING_FUNCTIONS or XM_MUTING_FUNCTIONS is on,
+ *  - the instruments, if XM_TIMING_FUNCTIONS or XM_MUTING_FUNCTIONS is on
+ *    (both are off by default in this fork's build scripts),
  *    and the sample descriptions, if XM_TIMING_FUNCTIONS is on, because those
  *    functions write to them.
  *
@@ -60,13 +61,16 @@ xm_context_t* xm_flash_create(char* pool, const void* image);
 /** Like xm_flash_size() and xm_flash_create(), for a context that plays one
     pattern of the image instead of the song: its pattern order has a single
     entry, chosen with xm_flash_set_pattern(). Such a context needs less RAM
-    than a normal one when the song is long. xm_sfx.c uses one per sound
-    effect that can play at the same time.
+    than a normal one. xm_sfx.c uses one per sound effect that can play at
+    the same time.
 
-    Several such contexts of one image share the instruments and samples that
-    must be in RAM (they are in RAM only with XM_TIMING_FUNCTIONS or
-    XM_MUTING_FUNCTIONS; the functions those options add then give the same
-    answer for every context that shares).
+    Several such contexts of one image share two things, to save RAM:
+    - the loop table (256 bytes with XM_LOOPING_TYPE=2). Because of this,
+      xm_get_loop_count() and xm_set_max_loop_count() must not be used on
+      such a context;
+    - the instruments and samples that must be in RAM (they are in RAM only
+      with XM_TIMING_FUNCTIONS or XM_MUTING_FUNCTIONS; the functions those
+      options add then give the same answer for every context that shares).
     @param shared memory of xm_flash_shared_size(image) bytes, aligned to 8
            bytes, the same for every context that shares. Not NULL, also when
            that size is 0 */
